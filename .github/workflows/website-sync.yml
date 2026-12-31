@@ -1,0 +1,53 @@
+name: Website Sync
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - README.md
+      - CHANGELOG.md
+      - docs/**
+      - configs/reze/rpg.json
+      - native/scripts/types/reze-sdk.d.ts
+      - roadmap/roadmap.json
+      - .github/workflows/website-sync.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-sync
+  cancel-in-progress: false
+
+jobs:
+  trigger-website-build:
+    name: Trigger Cloudflare Workers build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check deploy hook secret
+        id: config
+        shell: bash
+        env:
+          CF_WEBSITE_DEPLOY_HOOK: ${{ secrets.CF_WEBSITE_DEPLOY_HOOK }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CF_WEBSITE_DEPLOY_HOOK}" ]]; then
+            echo "[website-sync] CF_WEBSITE_DEPLOY_HOOK secret not configured yet; skipping."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Trigger reze-website rebuild
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        env:
+          CF_WEBSITE_DEPLOY_HOOK: ${{ secrets.CF_WEBSITE_DEPLOY_HOOK }}
+        run: ./scripts/ci/trigger-website-sync.sh

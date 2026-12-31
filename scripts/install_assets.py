@@ -25,31 +25,30 @@ else:
 
 
 USER_AGENT = _common.DEFAULT_USER_AGENT
-DEFAULT_GITLAB_PROJECT_ID = "89494150"
+DEFAULT_GITHUB_REPO = "Loic-CK/reze"
 DEFAULT_ASSETS_VERSION = "1.0.0"
+DEFAULT_ASSETS_TAG = f"assets-v{DEFAULT_ASSETS_VERSION}"
+DEFAULT_VENDOR_MIRROR_TAG = "vendor-mirrors"
+DEFAULT_ASSETS_PACKAGE_BASE = (
+    f"https://github.com/{DEFAULT_GITHUB_REPO}/releases/download/{DEFAULT_ASSETS_TAG}"
+)
 DEFAULT_ASSETS_URL = (
-    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
-    f"/packages/generic/reze-assets/{DEFAULT_ASSETS_VERSION}"
-    f"/reze-assets-{DEFAULT_ASSETS_VERSION}.tar.gz"
+    f"{DEFAULT_ASSETS_PACKAGE_BASE}/reze-assets-{DEFAULT_ASSETS_VERSION}.tar.gz"
 )
 DEFAULT_ASSETS_SHA256 = (
     "a5f3b162830ff8a1fbe7dbf81aa4f3ad6302a6561a4c94b9ab9d84da07dcfd94"
 )
-DEFAULT_ASSETS_PACKAGE_BASE = (
-    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
-    f"/packages/generic/reze-assets/{DEFAULT_ASSETS_VERSION}"
+DEFAULT_VENDOR_MIRROR_BASE = (
+    f"https://github.com/{DEFAULT_GITHUB_REPO}/releases/download/{DEFAULT_VENDOR_MIRROR_TAG}"
 )
 DEFAULT_YAPB_MIRROR_URL = (
-    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
-    "/packages/generic/yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz"
+    f"{DEFAULT_VENDOR_MIRROR_BASE}/yapb-4.8.1439-linux.tar.xz"
 )
 DEFAULT_AMXX_BASE_MIRROR_URL = (
-    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
-    "/packages/generic/amxmodx/1.10.0-git5488/amxmodx-1.10.0-git5488-base-linux.tar.gz"
+    f"{DEFAULT_VENDOR_MIRROR_BASE}/amxmodx-1.10.0-git5488-base-linux.tar.gz"
 )
 DEFAULT_AMXX_CSTRIKE_MIRROR_URL = (
-    f"https://gitlab.com/api/v4/projects/{DEFAULT_GITLAB_PROJECT_ID}"
-    "/packages/generic/amxmodx/1.10.0-git5488/amxmodx-1.10.0-git5488-cstrike-linux.tar.gz"
+    f"{DEFAULT_VENDOR_MIRROR_BASE}/amxmodx-1.10.0-git5488-cstrike-linux.tar.gz"
 )
 
 STACK_ARTIFACTS = {
@@ -528,11 +527,9 @@ def collect_pack_files(cstrike_dir: str) -> list[str]:
     return _assets.collect_pack_files(cstrike_dir, _facade_api())
 
 
-def upload_gitlab_package_file(url: str, file_path: str, token: str) -> None:
-    """Upload a file to GitLab's package registry using the facade's user agent."""
-    return _assets.upload_gitlab_package_file(
-        url, file_path, token, USER_AGENT
-    )
+def publish_github_release_assets(repo: str, tag: str, files: list[str]) -> None:
+    """Upload asset files to a GitHub Release tag via authenticated `gh` CLI."""
+    return _assets.publish_github_release_assets(repo, tag, files)
 
 
 def cmd_pack_assets(args: argparse.Namespace) -> int:

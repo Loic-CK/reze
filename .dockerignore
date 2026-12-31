@@ -8,8 +8,6 @@
 # VCS, CI metadata, editor/agent state, and top-level docs/metadata
 .git
 .github
-.gitlab
-.gitlab-ci.yml
 .githooks
 .agents
 .cache
@@ -23,7 +21,6 @@ LICENSE
 README.md
 jsconfig.json
 roadmap
-cloudbuild*.yaml
 update.sh
 
 # Heavy runtime, SDK, native source, and build trees

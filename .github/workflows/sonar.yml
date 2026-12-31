@@ -1,0 +1,161 @@
+name: SonarQube Cloud
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - native/**
+      - scripts/**
+      - configs/reze/**
+      - tests/**
+      - sonar-project.properties
+      - .github/workflows/sonar.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonar-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Pin both refs to @sha256:<digest> from the first ci-builder.yml step summary after merge.
+  CI_LINT_IMAGE: ghcr.io/loic-ck/reze/ci-lint:trixie
+  CI_NATIVE_IMAGE: ghcr.io/loic-ck/reze/ci-native:bullseye
+  SONAR_WAIT_GATE: 'false'
+
+jobs:
+  sonar:
+    name: SonarQube Cloud scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check SonarQube configuration
+        id: config
+        shell: bash
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORG: ${{ vars.SONAR_ORG }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SONAR_TOKEN}" || -z "${SONAR_ORG}" || -z "${SONAR_PROJECT_KEY}" ]]; then
+            echo "[sonar] SONAR_TOKEN / SONAR_ORG / SONAR_PROJECT_KEY not configured yet."
+            if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+              echo "::error::Configure SONAR_TOKEN secret and SONAR_ORG / SONAR_PROJECT_KEY repository variables before running manually."
+              exit 1
+            fi
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+          echo "[sonar] Configured for org=${SONAR_ORG} projectKey=${SONAR_PROJECT_KEY}"
+
+      - name: Checkout repository with full history
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Ensure CI builder images are available
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! docker pull "${CI_NATIVE_IMAGE}"; then
+            docker build --platform linux/amd64 --target ci-native \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_NATIVE_IMAGE}" .
+          fi
+          if ! docker pull "${CI_LINT_IMAGE}"; then
+            docker build --platform linux/amd64 --target ci-lint \
+              -f scripts/docker/ci-builder.Dockerfile \
+              -t "${CI_LINT_IMAGE}" .
+          fi
+
+      - name: Export compile_commands.json
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            "${CI_NATIVE_IMAGE}" \
+            bash -euo pipefail -c '
+              PREBAKED_SDK="/opt/reze-sdk"
+              FETCH_SHA="$(sha256sum scripts/fetch-sdk.sh scripts/lib/paths.sh | awk "{print \$1}" | sha256sum | awk "{print \$1}")"
+              if [[ -f "${PREBAKED_SDK}/.fetch-sdk.sha256" && -f "${PREBAKED_SDK}/quickjs-ng/LICENSE" ]] \
+                 && [[ "$(cat "${PREBAKED_SDK}/.fetch-sdk.sha256")" == "${FETCH_SHA}" ]]; then
+                rm -rf sdk
+                cp -a "${PREBAKED_SDK}" sdk
+              else
+                ./scripts/fetch-sdk.sh
+              fi
+              cmake -S native -B build/native -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+                -DREZE_SDK_DIR="${PWD}/sdk"
+              test -s build/native/compile_commands.json
+            '
+
+      - name: Run coverage and SonarQube scan
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORG: ${{ vars.SONAR_ORG }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "${PWD}:/workspace" \
+            -w /workspace \
+            -e SONAR_TOKEN \
+            -e SONAR_ORG \
+            -e SONAR_PROJECT_KEY \
+            -e SONAR_WAIT_GATE \
+            -e REZE_SDK_ROOT=/workspace/sdk \
+            "${CI_LINT_IMAGE}" \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /workspace
+              if ! python3 -m coverage --version >/dev/null 2>&1; then
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update -qq
+                apt-get install -y -qq --no-install-recommends python3-coverage
+              fi
+              ./scripts/run-coverage.sh --ci --out build/coverage
+              test -s build/coverage/python-coverage.xml
+              test -s build/coverage/lcov.info
+
+              if ! command -v java >/dev/null 2>&1; then
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update -qq
+                apt-get install -y -qq --no-install-recommends default-jre-headless
+              fi
+              scanner=/opt/sonar-scanner/bin/sonar-scanner
+              if [[ ! -x "${scanner}" ]]; then
+                version=8.5.0.16571
+                tmp="$(mktemp -d)"
+                trap "rm -rf \"${tmp}\"" EXIT
+                curl -fsSL --retry 2 -o "${tmp}/cli.zip" \
+                  "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${version}.zip"
+                echo "4d0e8b2631974c90427a4085dd6ca8be7e3587de2055a69a96d020941e3a629e  ${tmp}/cli.zip" | sha256sum -c -
+                python3 -m zipfile -e "${tmp}/cli.zip" "${tmp}"
+                scanner="${tmp}/sonar-scanner-${version}/bin/sonar-scanner"
+                chmod +x "${scanner}"
+              fi
+              NODE_ARG=()
+              if command -v node >/dev/null 2>&1; then
+                NODE_ARG=("-Dsonar.nodejs.executable=$(command -v node)")
+              fi
+              "${scanner}" \
+                -Dsonar.scanner.skipJreProvisioning=true \
+                "${NODE_ARG[@]}" \
+                -Dsonar.organization="${SONAR_ORG}" \
+                -Dsonar.projectKey="${SONAR_PROJECT_KEY}" \
+                -Dsonar.qualitygate.wait="${SONAR_WAIT_GATE}" \
+                -Dsonar.working.directory=/tmp/.scannerwork
+            '

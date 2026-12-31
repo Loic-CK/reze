@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a gameplay, ops, or API feature for ReZE
+title: "[feat]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Operator Need
+      description: What problem are you hitting on your CS 1.6 Zombie Escape server, or what player expectation is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, config option, or command you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Server Context (Optional)
+      value: |
+        - **Region / primary language:** (e.g., LATAM/ES, Brazil/PT, Balkans, Turkey/TR, EU)
+        - **Typical peak concurrency:** (e.g., 16/32, 32/32)
+        - **Existing stack:** (e.g., Rebuild v1.3, Classic EZ, pure ReZE)
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workaround or custom ES2023 addon (`native/scripts/custom/`) you tried.

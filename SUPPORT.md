@@ -1,18 +1,16 @@
 # Support
 
-All support requests, bug reports, feature requests, and migration questions are tracked on **GitLab**: <https://gitlab.com/reze-cs/reze/-/issues>.
-
-The GitHub repository is a read-only mirror with Issues disabled.
+All support requests, bug reports, feature requests, and migration questions are tracked on **GitHub**: <https://github.com/Loic-CK/reze/issues>.
 
 ## Report an Issue or Ask for Help
 
-Choose the matching template when opening a [New Issue on GitLab](https://gitlab.com/reze-cs/reze/-/issues/new):
+Choose the matching template when opening a [New Issue on GitHub](https://github.com/Loic-CK/reze/issues/new/choose):
 
 | Situation | Template |
 | --- | --- |
-| Crashes, gameplay bugs, regressions, or errors | [`.gitlab/issue_templates/bug_report.md`](.gitlab/issue_templates/bug_report.md) |
-| New features, config options, or operator workflows | [`.gitlab/issue_templates/feature_request.md`](.gitlab/issue_templates/feature_request.md) |
-| Moving from AMXX / Escapers-Zone or keeping legacy `.amxx` plugins | [`.gitlab/issue_templates/migration_help.md`](.gitlab/issue_templates/migration_help.md) |
+| Crashes, gameplay bugs, regressions, or errors | [`.github/ISSUE_TEMPLATE/bug_report.yml`](.github/ISSUE_TEMPLATE/bug_report.yml) |
+| New features, config options, or operator workflows | [`.github/ISSUE_TEMPLATE/feature_request.yml`](.github/ISSUE_TEMPLATE/feature_request.yml) |
+| Moving from AMXX / Escapers-Zone or keeping legacy `.amxx` plugins | [`.github/ISSUE_TEMPLATE/migration_help.yml`](.github/ISSUE_TEMPLATE/migration_help.yml) |
 
 > **Do not paste secrets** (RCON passwords, Discord bot tokens, webhook URLs, API keys, or private keys) into public issues or logs.
 
@@ -31,4 +29,4 @@ Start with the guide that matches your task:
 
 ## Security Vulnerabilities
 
-Do **not** open a public support issue for security vulnerabilities. Follow [`SECURITY.md`](SECURITY.md) to submit a private GitLab Confidential Issue.
+Do **not** open a public support issue for security vulnerabilities. Follow [`SECURITY.md`](SECURITY.md) to submit a private GitHub Security Advisory.

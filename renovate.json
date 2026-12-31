@@ -115,21 +115,21 @@
       "datasourceTemplate": "git-refs"
     },
     {
-      "description": "Pinned gitleaks secret scanner image in cloudbuild.yaml",
+      "description": "Pinned gitleaks secret scanner image in .github/workflows/ci.yml",
       "customType": "regex",
       "managerFilePatterns": [
-        "/^cloudbuild\\.yaml$/"
+        "/^\\.github/workflows/ci\\.yml$/"
       ],
       "matchStrings": [
-        "name:\\s*'(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>[^@']+)@(?<currentDigest>sha256:[0-9a-f]{64})'"
+        "(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
       "datasourceTemplate": "docker"
     },
     {
-      "description": "Pinned scanner and SBOM OCI images in cloudbuild.release.yaml",
+      "description": "Pinned scanner and SBOM OCI images in .github/workflows/release.yml",
       "customType": "regex",
       "managerFilePatterns": [
-        "/^cloudbuild\\.release\\.yaml$/"
+        "/^\\.github/workflows/release\\.yml$/"
       ],
       "matchStrings": [
         "\"(?<depName>ghcr\\.io/(?:aquasecurity/trivy|anchore/syft)):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[0-9a-f]{64})\""
@@ -176,10 +176,10 @@
       "automerge": false
     },
     {
-      "description": "Group minor, patch, and digest updates for pinned Cloud Build scanner/SBOM images",
+      "description": "Group minor, patch, and digest updates for pinned GitHub Actions scanner/SBOM images",
       "matchFileNames": [
-        "cloudbuild.yaml",
-        "cloudbuild.release.yaml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
         "scripts/docker/ci-builder.Dockerfile"
       ],
       "matchUpdateTypes": [

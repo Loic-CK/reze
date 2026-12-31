@@ -9,7 +9,7 @@ Lean routing table for Claude Code, OpenCode, Antigravity, and Codex. Load domai
 - Never leak/commit secrets. Never use `--no-verify`. Never force-push.
 - Local commit identity: `ReZE Dev <reze-dev@localhost>` (Conventional Commits).
 - Routine work never bumps `VERSION` or tags. Update [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]` for notable changes. Call the engine **ReZE** / **ReZE Native** (never `"v2"`).
-- Preserve unrelated edits. Do not release or merge MRs without maintainer approval.
+- Preserve unrelated edits. Do not release or merge PRs without maintainer approval.
 
 ## Pre-Edit 4-Question Micro-Contract
 

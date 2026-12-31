@@ -27,7 +27,7 @@ build-native:
 test:
     python3 -m unittest discover -s tests -p "test_*.py"
 
-# Run a single unittest target (e.g. just test-one tests/test_gcp_ci.py)
+# Run a single unittest target (e.g. just test-one tests/test_github_ci.py)
 test-one target:
     python3 -m unittest {{target}} -v
 
@@ -35,9 +35,9 @@ test-one target:
 roadmap:
     python3 -B scripts/generate_roadmap.py
 
-# Sync roadmap to GitLab (defaults to --dry-run)
+# Sync roadmap to GitHub (defaults to --dry-run)
 roadmap-sync *args:
-    python3 -B scripts/sync_roadmap_gitlab.py {{ if args == "" { "--dry-run" } else { args } }}
+    python3 -B scripts/sync_roadmap_github.py {{ if args == "" { "--dry-run" } else { args } }}
 
 # Generate or verify QuickJS API docs (pass --check to verify)
 api-docs *args:

@@ -10,11 +10,11 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
 
 | Tracked in Git | Ignored Runtime / Build State |
 | --- | --- |
-| `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/`, `roadmap/`, `.gitlab/`, `.github/`, `.agents/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
+| `VERSION`, `CHANGELOG.md`, `AGENTS.md`, `README.md`, `docs/`, `roadmap/`, `.github/`, `.agents/` | `hlds/` — live HLDS/ReHLDS/AMXX binaries, maps, logs, vaults |
 | `native/CMakeLists.txt`, `native/src/` (`*.cpp`, `*.h`, `bots/`, `bridge/`, `js/`, `js_bindings/`, `world/`), `native/ez_compat/` | `build/` — compiled artifacts (`build/native/reze_mm_i386.so`, `reze_ez_amxx_i386.so`) |
 | `native/scripts/` (`main.js`, `core/`, `modules/`, `addons/`, `custom/`, `sdk/`, `tests/`, `types/`) | `sdk/` — external SDK headers (`scripts/fetch-sdk.sh`) |
 | `configs/` (`reze/`, `schemas/`, `amxx/`, `plugins-metamod-*.ini`, `*.example`) | `steamcmd/` — SteamCMD installation |
-| `scripts/`, `tests/`, `.githooks/`, `cloudbuild*.yaml`, `.gitlab-ci.yml`, `start.sh`, `update.sh` | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
+| `scripts/`, `tests/`, `.githooks/`, `.github/workflows/`, `start.sh`, `update.sh` | `*.amxx`, `*.so`, `*.bsp`, `*.wad`, `*.mdl`, `*.log`, `*.vault` |
 
 ---
 
@@ -28,8 +28,8 @@ Never edit files inside `hlds/`, `build/`, `sdk/`, or `steamcmd/` directly. Reco
   2. Update `VERSION` to `<version>`.
   3. Run `./scripts/deploy.sh --build-native --clean`, `./scripts/gitops-check.sh`, `python3 -m unittest discover -s tests -p "test_*.py"`, and all 3 port-`27099` scenarios on native Linux `x86_64`.
   4. Commit `chore(release): v<version>`, tag `git tag -a v<version> -m "Release v<version>"`, and push `git push origin main --follow-tags`.
-- **Branching & commits:** Remote `origin` is `https://gitlab.com/reze-cs/reze.git`. Keep `main` green and never force-push. Feature roadmap items branch from `main` as `feat/<id>` and land via GitLab Merge Request (`glab mr create` with `Closes #<iid>`) after Cloud Build verification and maintainer review/playtest; small docs, chore, and roadmap-metadata updates may land directly on `main`. Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`).
-- **Roadmap sync:** Canonical roadmap definitions live in `roadmap/roadmap.json` (validated by `roadmap/roadmap.schema.json`) with Just-in-Time AI execution specs in `roadmap/specs/<id>.md`. Regenerate `docs/ROADMAP.md` via `python3 -B scripts/generate_roadmap.py` and sync one-way to GitLab Milestones, scoped labels, and `managed::roadmap` Issues via `python3 -B scripts/sync_roadmap_gitlab.py --dry-run` (then `--apply --write-ids`). Community bugs and feature requests enter via `.gitlab/issue_templates/` without `managed::roadmap` and are never modified by the sync CLI.
+- **Branching & commits:** Remote `origin` is `https://github.com/Loic-CK/reze.git`. Keep `main` green and never force-push. Feature roadmap items branch from `main` as `feat/<id>` and land via GitHub Pull Request (`gh pr create` with `Closes #<issue>`) after GitHub Actions verification and maintainer review/playtest; small docs, chore, and roadmap-metadata updates may land directly on `main`. Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <imperative summary>` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`).
+- **Roadmap sync:** Canonical roadmap definitions live in `roadmap/roadmap.json` (validated by `roadmap/roadmap.schema.json`) with Just-in-Time AI execution specs in `roadmap/specs/<id>.md`. Regenerate `docs/ROADMAP.md` via `python3 -B scripts/generate_roadmap.py` and sync one-way to GitHub Milestones, scoped labels, and `managed::roadmap` Issues via `python3 -B scripts/sync_roadmap_github.py --dry-run` (then `--apply --write-ids`). Community bugs and feature requests enter via `.github/ISSUE_TEMPLATE/` without `managed::roadmap` and are never modified by the sync CLI.
 
 ### Git Hooks
 
@@ -68,9 +68,8 @@ git push origin main
 ```
 
 - **Containers & macOS:** Use `./scripts/docker.sh verify` on native Linux `x86_64` ([OPERATIONS.md](OPERATIONS.md#linux-development-container)). Non-macOS VS Code contributors can open the reproducible Bullseye `glibc 2.31` container via [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json). On Apple Silicon, use `./scripts/mac-dev.sh` for functional dev only ([APPLE_SILICON.md](APPLE_SILICON.md)).
-- **CI/CD & automation:** Branch verification (`cloudbuild.yaml`) and tag releases (`cloudbuild.release.yaml`) run on Google Cloud Build; GitLab shared runners are disabled in `.gitlab-ci.yml`. See [GCP_CI.md](GCP_CI.md). For full nightly E2E sweeps, optional coverage reports, and automated dependency updates, see [`scripts/run-nightly-e2e.sh`](../scripts/run-nightly-e2e.sh), [`scripts/run-coverage.sh`](../scripts/run-coverage.sh), and [`renovate.json`](../renovate.json).
+- **CI/CD & automation:** Branch verification (`.github/workflows/ci.yml`), tag releases (`.github/workflows/release.yml`), builder images (`ci-builder.yml`), SonarQube (`sonar.yml`), website sync (`website-sync.yml`), and self-hosted nightly E2E (`nightly-e2e.yml`) all run on GitHub Actions using GHCR (`ghcr.io/loic-ck/reze/*`). See [GITHUB_CI.md](GITHUB_CI.md). For full nightly E2E sweeps, optional coverage reports, and automated dependency updates, see [`scripts/run-nightly-e2e.sh`](../scripts/run-nightly-e2e.sh), [`scripts/run-coverage.sh`](../scripts/run-coverage.sh), and [`renovate.json`](../renovate.json).
 - **Architecture & governance:** Significant design decisions are recorded in [docs/adr/](adr/README.md). Artifact, log, and backup retention policies live in [RETENTION.md](RETENTION.md).
-- **GitHub read-only mirror:** GitLab push-mirrors `main` and protected `v*` release tags to `https://github.com/Loic-CK/reze` via SSH deploy key (Issues/Wiki/Projects disabled on GitHub; all issues and MRs remain on GitLab). When a `v*` tag lands on GitHub, `.github/workflows/mirror-release.yml` waits for GitLab's Generic Packages, verifies `SHA256SUMS.txt`, and publishes the matching GitHub Release automatically using built-in `GITHUB_TOKEN`.
 
 ---
 
@@ -92,4 +91,4 @@ ReZE enforces code quality through deterministic guardrails instead of monolithi
 3. **Architecture fitness functions (`scripts/check_arch_invariants.py` + `.ast-grep/`):** Step `5g` of `scripts/gitops-check.sh` enforces 0-token invariants with actionable fix hints (`cpp-no-nondeterministic-macros`, `cpp-hot-path-blocking`, `py-fastdl-safe-io`, `js-lifecycle-symmetry`, `js-no-new-raw-client-command`, `ci-release-artifact-liveness`). Use `GITOPS_STRICT_LINT=1` to promote installed advisory linters (`ruff`, `mypy`, `yamllint`, `shfmt`, `hadolint`) to hard failures.
 4. **1 Bug = 1 Regression Test + 1 Deterministic Rule:** Never append prose warnings to `AGENTS.md` when a test or AST rule can enforce the invariant.
 5. **Shrinking allowlists only:** Legacy ceilings in `scripts/check_arch_invariants.py` (`10` raw `client_command` addon files → `0`; `18` `stackLifecycle` modules missing `cleanup` → `0`; `economy` asymmetry → `0`) only move downward. When touching a watch-zone file (701–1000 lines), split it when safely possible.
-6. **1-Shot Diff Critic over Swarms:** For routine MRs and features, run one fresh read-only diff review using `.agents/skills/reze-diff-critic/SKILL.md` (`just diff-review`) instead of a multi-agent swarm. Reserve swarms for rare repo-wide audits or large cross-cutting migrations.
+6. **1-Shot Diff Critic over Swarms:** For routine PRs and features, run one fresh read-only diff review using `.agents/skills/reze-diff-critic/SKILL.md` (`just diff-review`) instead of a multi-agent swarm. Reserve swarms for rare repo-wide audits or large cross-cutting migrations.

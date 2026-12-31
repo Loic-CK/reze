@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a bug or crash in ReZE Native
+title: "[bug]: "
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Bug Summary
+      description: Clear, one-sentence description of what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include version, host OS/install method, client types, legacy AMXX status, and map.
+      value: |
+        - **ReZE version (`VERSION` / `reze_status`):**
+        - **Host OS & install method:** (e.g., Ubuntu 24.04 Docker `:beta`, native `install.sh`, Pterodactyl tarball)
+        - **Client type(s) affected:** (Steam `steam_legacy`, NextClient version, Non-Steam/ReUnion, Xash3D)
+        - **Legacy AMXX / `reze_ez_amxx_i386.so` loaded?** (Yes / No)
+        - **Map name:** (e.g., `ze_jurassicpark4`)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. Actual Behavior
+      value: |
+        - **Expected:**
+        - **Actual:**
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Diagnostics
+      description: Paste relevant console output, `[ReZE-JS ERROR]` lines, or `reze_precache_status`. Do NOT include RCON passwords or tokens.
+      render: text

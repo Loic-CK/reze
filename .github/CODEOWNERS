@@ -1,0 +1,42 @@
+# GitHub CODEOWNERS for ReZE
+# Enforced via repository Rulesets / Branch Protection on `main`.
+
+# Security & CI
+/SECURITY.md @Loic-CK
+/.github/ @Loic-CK
+/.githooks/ @Loic-CK
+/scripts/ci/ @Loic-CK
+/scripts/docker/ @Loic-CK
+/scripts/gitops-check.sh @Loic-CK
+/scripts/check_repo_hygiene.py @Loic-CK
+/scripts/check_js_modules.py @Loic-CK
+/scripts/fastdl/ @Loic-CK
+/scripts/discord_bot/ @Loic-CK
+/scripts/discord-bot.sh @Loic-CK
+/scripts/install.sh @Loic-CK
+/scripts/install_assets.py @Loic-CK
+
+# Native Engine
+/native/CMakeLists.txt @Loic-CK
+/native/src/ @Loic-CK
+/native/ez_compat/ @Loic-CK
+/scripts/build-native.sh @Loic-CK
+/scripts/fetch-sdk.sh @Loic-CK
+
+# Scripts & Config
+/native/scripts/ @Loic-CK
+/configs/ @Loic-CK
+/scripts/ @Loic-CK
+/tests/ @Loic-CK
+
+# Release & Docs
+/VERSION @Loic-CK
+/CHANGELOG.md @Loic-CK
+/AGENTS.md @Loic-CK
+/CONTRIBUTING.md @Loic-CK
+/SUPPORT.md @Loic-CK
+/README.md @Loic-CK
+/docs/ @Loic-CK
+/roadmap/ @Loic-CK
+/justfile @Loic-CK
+/.editorconfig @Loic-CK

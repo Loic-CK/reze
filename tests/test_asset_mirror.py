@@ -162,7 +162,7 @@ class TestYapbMirrorConfig(unittest.TestCase):
         )
         self.assertEqual(yapb["url"], ia.DEFAULT_YAPB_MIRROR_URL)
         self.assertEqual(yapb["fallback_urls"], [])
-        self.assertIn("yapb/4.8.1439/yapb-4.8.1439-linux.tar.xz", ia.DEFAULT_YAPB_MIRROR_URL)
+        self.assertIn("vendor-mirrors/yapb-4.8.1439-linux.tar.xz", ia.DEFAULT_YAPB_MIRROR_URL)
 
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("REZE_YAPB_MIRROR_URL", None)
@@ -202,12 +202,12 @@ class TestYapbMirrorConfig(unittest.TestCase):
 
 
 class TestAmxxMirrorConfig(unittest.TestCase):
-    def test_amxx_artifacts_define_gitlab_fallback_mirrors(self):
+    def test_amxx_artifacts_define_github_fallback_mirrors(self):
         for key, suffix in (("amxx_base", "base"), ("amxx_cstrike", "cstrike")):
             spec = ia.STACK_ARTIFACTS[key]
             expected_mirror = (
-                f"https://gitlab.com/api/v4/projects/{ia.DEFAULT_GITLAB_PROJECT_ID}"
-                f"/packages/generic/amxmodx/1.10.0-git5488/"
+                f"https://github.com/{ia.DEFAULT_GITHUB_REPO}/releases/download/"
+                f"{ia.DEFAULT_VENDOR_MIRROR_TAG}/"
                 f"amxmodx-1.10.0-git5488-{suffix}-linux.tar.gz"
             )
             self.assertEqual(spec["fallback_urls"], [expected_mirror])
@@ -352,19 +352,19 @@ class TestDownloadFailFastAndSteamcmdRetry(unittest.TestCase):
             self.assertEqual([c.args[0] for c in m_sleep.call_args_list], [1, 2])
 
 
-class TestMirrorReleaseWorkflow(unittest.TestCase):
+class TestReleaseWorkflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.workflow_path = ROOT / ".github/workflows/mirror-release.yml"
+        cls.workflow_path = ROOT / ".github/workflows/release.yml"
         cls.text = cls.workflow_path.read_text(encoding="utf-8")
         cls.data = yaml.safe_load(cls.text)
         cls.steps = {
             step["name"]: step
-            for step in cls.data["jobs"]["mirror-release"]["steps"]
+            for step in cls.data["jobs"]["release"]["steps"]
         }
 
     def test_checkout_is_pinned_by_full_commit_sha(self):
-        uses = self.steps["Checkout tag"]["uses"]
+        uses = self.steps["Checkout tag with full history"]["uses"]
         self.assertRegex(
             uses,
             r"^actions/checkout@[0-9a-f]{40}$",
@@ -372,73 +372,38 @@ class TestMirrorReleaseWorkflow(unittest.TestCase):
         )
 
     def test_changelog_gate_fails_closed_without_placeholder(self):
-        run = self.steps["Render release notes from CHANGELOG.md"]["run"]
-        self.assertIn("./scripts/ci/release-gitlab.sh extract-changelog", run)
-        self.assertNotIn("awk ", run)
-        self.assertNotIn("mirrored from GitLab.", run)
+        run = self.steps["Verify annotated SemVer tag, changelog & immutability"]["run"]
+        self.assertIn("./scripts/ci/release-github.sh check-changelog", run)
+        self.assertIn("./scripts/ci/release-github.sh check-release-absent", run)
+        self.assertIn("./scripts/ci/release-github.sh verify-release-tag", run)
 
-    def test_sidecar_checksum_verification_handles_all_formats(self):
-        run = self.steps["Wait for GitLab Generic Packages and verify SHA256"]["run"]
-        self.assertIn("SIDECAR_SHA=", run)
-        self.assertIn('sha256sum -c -', run)
-        self.assertIn('"$HTTP_CODE" == "404"', run)
-
-        # Extract and execute the actual sidecar validation block on temp files.
-        match = re.search(
-            r'(?ms)(NON_EMPTY="\$\(sed.*?sha256sum -c -\))',
-            run,
-        )
-        self.assertIsNotNone(match, "Could not locate sidecar verification block")
-        verify_block = match.group(1)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            dist = Path(tmp) / "dist-mirror"
-            dist.mkdir()
-            tarball_name = "reze-native-v3.0.0-beta.1.tar.gz"
-            content = b"reze-release-bundle-test"
-            (dist / tarball_name).write_bytes(content)
-            digest = _sha256_bytes(content)
-            sidecar = dist / f"{tarball_name}.sha256"
-
-            def run_check(sidecar_text: str) -> subprocess.CompletedProcess[str]:
-                sidecar.write_text(sidecar_text, encoding="utf-8")
-                script = (
-                    "set -euo pipefail\n"
-                    f'TARBALL="{tarball_name}"\n'
-                    f'SIDECAR="{tarball_name}.sha256"\n'
-                    f"{verify_block}\n"
-                )
-                return subprocess.run(
-                    ["bash", "-c", script],
-                    cwd=tmp,
+    def test_fetch_assets_fails_closed_and_cleans_up_on_bad_sha256(self):
+        assets_tar = ROOT / "build/docker/reze-assets.tar.gz"
+        assets_sha = ROOT / "build/docker/reze-assets.sha256"
+        prev_tar = assets_tar.read_bytes() if assets_tar.exists() else None
+        prev_sha = assets_sha.read_bytes() if assets_sha.exists() else None
+        try:
+            with _FixtureServer({"/bad-assets.tar.gz": (200, b"tampered-bundle")}) as srv:
+                env = {**os.environ, "REZE_ASSETS_URL": srv.url("/bad-assets.tar.gz")}
+                proc = subprocess.run(
+                    [str(ROOT / "scripts/ci/release-github.sh"), "fetch-assets"],
+                    cwd=ROOT,
+                    env=env,
                     capture_output=True,
                     text=True,
                 )
-
-            # Accepted formats: standard two-space, binary asterisk, bare hash, uppercase/CRLF
-            for valid_text in (
-                f"{digest}  {tarball_name}\n",
-                f"{digest} *{tarball_name}\n",
-                f"{digest}\n",
-                f"{digest.upper()}  {tarball_name}\r\n",
-            ):
-                proc = run_check(valid_text)
-                self.assertEqual(proc.returncode, 0, f"{valid_text!r}: {proc.stderr}")
-
-            # Rejected cases: wrong hash, wrong filename, garbage, multiple lines
-            wrong_digest = "0" * 64
-            for bad_text in (
-                f"{wrong_digest}  {tarball_name}\n",
-                f"{digest}  other-file.tar.gz\n",
-                "not-a-checksum\n",
-                f"{digest}  {tarball_name}\n{digest}  {tarball_name}\n",
-                "",
-                "   \r\n",
-            ):
-                proc = run_check(bad_text)
-                self.assertNotEqual(proc.returncode, 0, f"Should reject {bad_text!r}")
-                if not bad_text.strip():
-                    self.assertIn("Expected exactly one checksum line", proc.stderr)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("FAILED", proc.stdout + proc.stderr)
+                self.assertEqual(srv.requests, ["/bad-assets.tar.gz"])
+                self.assertFalse(assets_tar.exists())
+                self.assertFalse(assets_sha.exists())
+        finally:
+            if prev_tar is not None:
+                assets_tar.parent.mkdir(parents=True, exist_ok=True)
+                assets_tar.write_bytes(prev_tar)
+            if prev_sha is not None:
+                assets_sha.parent.mkdir(parents=True, exist_ok=True)
+                assets_sha.write_bytes(prev_sha)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # ADR 0002: Use GCP Cloud Build 2nd-Gen Always Free CI with Pre-Baked Images
 
-- **Status:** Accepted
+- **Status:** Superseded by [0005](0005-github-actions-ghcr-ci.md)
 - **Date:** 2026-12-18
 
 ## Context

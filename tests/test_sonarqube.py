@@ -1,11 +1,9 @@
-"""Contract tests for SonarQube Cloud config, pipeline, and setup flags."""
+"""Contract tests for SonarQube Cloud config and GitHub Actions workflow."""
 
 from __future__ import annotations
 
 import pathlib
 import re
-import shlex
-import subprocess
 import unittest
 
 import yaml
@@ -26,107 +24,40 @@ class TestSonarQubeSetup(unittest.TestCase):
         self.assertNotIn("sonar.token", text)
         self.assertNotIn("sonar.login", text)
 
-    def test_cloudbuild_sonar_yaml_pins_scanner_and_isolates_secret(self):
-        data = yaml.safe_load((ROOT / "cloudbuild.sonar.yaml").read_text(encoding="utf-8"))
-        self.assertEqual(data["options"]["logging"], "CLOUD_LOGGING_ONLY")
-        secrets = data["availableSecrets"]["secretManager"]
-        self.assertEqual(len(secrets), 1)
-        self.assertEqual(secrets[0]["env"], "SONAR_TOKEN")
+    def test_sonar_workflow_pins_scanner_and_isolates_secret(self):
+        data = yaml.safe_load((ROOT / ".github/workflows/sonar.yml").read_text(encoding="utf-8"))
+        self.assertEqual(data["permissions"], {"contents": "read"})
+        self.assertEqual(data["env"]["SONAR_WAIT_GATE"], "false")
 
-        steps = {step["id"]: step for step in data["steps"]}
-        self.assertEqual(
-            list(steps.keys()),
-            ["check-sonar-config", "export-compile-commands", "run-coverage", "fetch-history", "sonar-scan"],
-        )
-        for step_id in ("check-sonar-config", "export-compile-commands", "run-coverage", "fetch-history"):
-            self.assertNotIn("secretEnv", steps[step_id])
-            self.assertEqual(steps[step_id]["waitFor"], ["-"])
-        self.assertEqual(
-            steps["sonar-scan"]["waitFor"],
-            ["check-sonar-config", "export-compile-commands", "run-coverage", "fetch-history"],
-        )
-        self.assertEqual(data["substitutions"]["_GIT_REPO_URL"], "https://gitlab.com/reze-cs/reze.git")
-        self.assertEqual(data["substitutions"]["_SONAR_WAIT_GATE"], "false")
-        self.assertEqual(steps["fetch-history"]["env"], ["BRANCH_NAME=$BRANCH_NAME"])
-        self.assertIn("REZE_SDK_ROOT=/nonexistent", steps["run-coverage"]["env"])
-        self.assertNotIn("env", steps["sonar-scan"])
-        self.assertEqual(steps["sonar-scan"]["secretEnv"], ["SONAR_TOKEN"])
-        builder = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text()
+        steps = data["jobs"]["sonar"]["steps"]
+        for step in steps:
+            uses = step.get("uses")
+            if uses and not uses.startswith("./"):
+                self.assertRegex(uses, r"@[0-9a-f]{40}$", f"Unpinned action: {uses}")
+
+        by_name = {s["name"]: s for s in steps}
+        checkout = by_name["Checkout repository with full history"]
+        self.assertEqual(checkout["with"]["fetch-depth"], 0)
+        export = by_name["Export compile_commands.json"]["run"]
+        self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", export)
+        self.assertIn("scripts/lib/paths.sh", export)
+
+        scan = by_name["Run coverage and SonarQube scan"]
+        self.assertEqual(scan["env"]["SONAR_TOKEN"], "${{ secrets.SONAR_TOKEN }}")
+        self.assertIn("/opt/sonar-scanner/bin/sonar-scanner", scan["run"])
+        self.assertIn("-Dsonar.scanner.skipJreProvisioning=true", scan["run"])
+        self.assertIn("run-coverage.sh --ci --out build/coverage", scan["run"])
+        self.assertLess(scan["run"].index("sha256sum -c"), scan["run"].index("zipfile -e"))
+
+        builder = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(
             builder,
             r"FROM sonarsource/sonar-scanner-cli:[0-9][^\s@]+@sha256:[0-9a-f]{64} AS scanner",
         )
-        self.assertTrue(steps["sonar-scan"]["name"].endswith("/ci-lint:trixie"))
-        scan_script = " ".join(steps["sonar-scan"]["args"])
-        self.assertNotIn("gcs_cache.py", scan_script)
-        self.assertNotIn("sonar.userHome", scan_script)
-        self.assertNotIn("SONAR_TOKEN", scan_script)
-        self.assertIn("/opt/sonar-scanner/bin/sonar-scanner", scan_script)
-        self.assertIn("-Dsonar.scanner.skipJreProvisioning=true", scan_script)
-        self.assertIn("-Dsonar.nodejs.executable=$$(command -v node)", scan_script)
-        self.assertIn('"$${NODE_ARG[@]}"', scan_script)
-        self.assertLess(scan_script.index("sha256sum -c"), scan_script.index("zipfile -e"))
-        history = " ".join(steps["fetch-history"]["args"])
-        self.assertIn("--is-shallow-repository", history)
-        self.assertIn("fetch --unshallow", history)
-        export_script = " ".join(steps["export-compile-commands"]["args"])
-        self.assertIn("CMAKE_EXPORT_COMPILE_COMMANDS=ON", export_script)
-        self.assertIn("scripts/lib/paths.sh", export_script)
-        self.assertIn('-DREZE_SDK_DIR="$$PWD/sdk"', export_script)
 
     def test_build_native_exports_compile_commands(self):
         text = (ROOT / "scripts/build-native.sh").read_text(encoding="utf-8")
         self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", text)
-
-    def test_gcp_ci_setup_sonar_dry_run_and_required_flags(self):
-        bad = subprocess.run(
-            [
-                "bash",
-                "scripts/gcp-ci-setup.sh",
-                "--project",
-                "demo-project",
-                "--skip-image-build",
-                "--enable-sonar",
-                "--dry-run",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(bad.returncode, 0)
-        self.assertIn("--sonar-org", bad.stderr)
-
-        good = subprocess.run(
-            [
-                "bash",
-                "scripts/gcp-ci-setup.sh",
-                "--project",
-                "demo-project",
-                "--skip-image-build",
-                "--enable-sonar",
-                "--sonar-org",
-                "my-org",
-                "--sonar-project-key",
-                "my-org_reze",
-                "--dry-run",
-            ],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertIn("reze-sonar-main", good.stdout)
-        self.assertIn("cloudbuild.sonar.yaml", good.stdout)
-        sonar_line = next(
-            line for line in good.stdout.splitlines() if "--name=reze-sonar-main" in line
-        )
-        self.assertIn(
-            "--included-files=native/**,scripts/**,configs/reze/**,tests/**,sonar-project.properties,cloudbuild.sonar.yaml",
-            shlex.split(sonar_line),
-        )
-        self.assertIn("_SONAR_ORG=my-org", good.stdout)
-        self.assertIn("_SONAR_PROJECT_KEY=my-org_reze", good.stdout)
-        self.assertIn("_SONAR_TOKEN_SECRET=sonar-token", good.stdout)
 
     def test_sonarqube_doc_links_resolve(self):
         doc = ROOT / "docs/SONARQUBE.md"

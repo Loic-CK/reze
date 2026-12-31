@@ -285,10 +285,7 @@ def cmd_install_prebuilt_reze(args: argparse.Namespace, api: ModuleType) -> int:
     if not _SEMVER_RE.fullmatch(version):
         raise RuntimeError(f"Invalid VERSION value: {version!r}")
     tag = version if version.startswith("v") else f"v{version}"
-    pkg_base = (
-        f"https://gitlab.com/api/v4/projects/{api.DEFAULT_GITLAB_PROJECT_ID}"
-        f"/packages/generic/reze-native"
-    )
+    pkg_base = f"https://github.com/{api.DEFAULT_GITHUB_REPO}/releases/download"
     sums_path = os.path.join(cache_dir, f"SHA256SUMS-{tag}.txt")
     if not api.download_file(
         f"{pkg_base}/{tag}/SHA256SUMS.txt", sums_path, retries=2, timeout=20

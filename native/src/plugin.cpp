@@ -14,7 +14,7 @@ plugin_info_t Plugin_info = {
     reze::kNativeVersion,
     "reproducible", // Deterministic string instead of __DATE__ for reproducible builds.
     "ReZE",
-    "https://gitlab.com/reze-cs/reze",
+    "https://github.com/Loic-CK/reze",
     "REZE",
     PT_STARTUP,
     // HLDS pfnAddServerCommand has no unregister: command callbacks would dangle

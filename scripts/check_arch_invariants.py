@@ -13,8 +13,8 @@ Checks:
   5. js-no-new-raw-client-command: ban new reze.on("client_command", ...) in
      native/scripts/addons/**/*.js outside shrinking legacy allowlist.
   6. ci-release-artifact-liveness: every build/release/<artifact> written in
-     cloudbuild.release.yaml must be referenced by an upload/publish step in
-     cloudbuild.release.yaml or scripts/ci/release-gitlab.sh.
+     .github/workflows/release.yml must be referenced by an upload/publish step in
+     .github/workflows/release.yml or scripts/ci/release-github.sh.
 
 Uses Python stdlib only. Supports --root and --files for staged/edit-time runs.
 """
@@ -254,17 +254,17 @@ def _normalize_artifact_name(raw: str) -> str:
 
 
 def _check_ci_release_artifacts(root: Path) -> list[str]:
-    cb_path = root / "cloudbuild.release.yaml"
-    rel_script = root / "scripts/ci/release-gitlab.sh"
-    if not cb_path.is_file() or not rel_script.is_file():
+    wf_path = root / ".github/workflows/release.yml"
+    rel_script = root / "scripts/ci/release-github.sh"
+    if not wf_path.is_file() or not rel_script.is_file():
         return []
-    cb_text = cb_path.read_text(encoding="utf-8")
+    wf_text = wf_path.read_text(encoding="utf-8")
     script_text = rel_script.read_text(encoding="utf-8")
     script_norm = _normalize_artifact_name(script_text)
 
     errors: list[str] = []
     seen: set[str] = set()
-    for lineno, line in enumerate(cb_text.splitlines(), start=1):
+    for lineno, line in enumerate(wf_text.splitlines(), start=1):
         # Detect generated artifacts redirected or written directly into build/release/
         if line.lstrip().startswith("#"):
             continue
@@ -278,7 +278,7 @@ def _check_ci_release_artifacts(root: Path) -> list[str]:
             if norm in seen:
                 continue
             seen.add(norm)
-            # An uploaded artifact must appear in release-gitlab.sh (upload-file or asset link)
+            # An uploaded artifact must appear in release-github.sh
             stem = art.split("$", 1)[0].split("{", 1)[0]
             script_has = (
                 (norm in script_norm)
@@ -287,9 +287,9 @@ def _check_ci_release_artifacts(root: Path) -> list[str]:
             )
             if not script_has and "upload-file" not in line:
                 errors.append(
-                    f"[FAIL] [ci-release-artifact-liveness] cloudbuild.release.yaml:{lineno}: "
-                    f"generated artifact 'build/release/{art}' is never referenced in scripts/ci/release-gitlab.sh "
-                    "(Fix: upload it in an upload-* step and link it in create-release, or remove the dead generation step)"
+                    f"[FAIL] [ci-release-artifact-liveness] .github/workflows/release.yml:{lineno}: "
+                    f"generated artifact 'build/release/{art}' is never referenced in scripts/ci/release-github.sh "
+                    "(Fix: include it in release-github.sh's artifacts array or remove the dead generation step)"
                 )
     return errors
 
@@ -324,7 +324,7 @@ def check_arch_invariants(
         warnings.extend(lc_warns)
 
     if full_mode or any(
-        f in ("cloudbuild.release.yaml", "scripts/ci/release-gitlab.sh") for f in candidates
+        f in (".github/workflows/release.yml", "scripts/ci/release-github.sh") for f in candidates
     ):
         errors.extend(_check_ci_release_artifacts(root))
 

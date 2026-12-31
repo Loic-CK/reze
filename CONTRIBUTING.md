@@ -1,6 +1,6 @@
 # Contributing to ReZE
 
-Thank you for contributing to ReZE. Development, issues, and merge requests live on **GitLab**: <https://gitlab.com/reze-cs/reze>. The GitHub repository is a read-only mirror.
+Thank you for contributing to ReZE. Development, issues, and pull requests live on **GitHub**: <https://github.com/Loic-CK/reze>.
 
 For authoritative rules and full workflows, always refer to:
 
@@ -40,9 +40,9 @@ Run the smallest applicable loop from [`AGENTS.md`](AGENTS.md) §3 (or use the [
 
 1. Branch from `main` (e.g., `feat/<id>`, `fix/<topic>`, `chore/<topic>`).
 2. Update [`CHANGELOG.md`](CHANGELOG.md) under `## [Unreleased]` for notable user-visible, runtime, config, API, tooling, or doc changes. Do **not** bump `VERSION` or create tags during routine work.
-3. Open a Merge Request on GitLab using [`.gitlab/merge_request_templates/default.md`](.gitlab/merge_request_templates/default.md), linking `Closes #<iid>` for tracked issues.
+3. Open a Pull Request on GitHub using [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), linking `Closes #<issue>` for tracked issues.
 4. For roadmap work, see [`docs/ROADMAP.md`](docs/ROADMAP.md) and [`roadmap/roadmap.json`](roadmap/roadmap.json).
 
 ## Security
 
-Do not report security vulnerabilities in public issues or merge requests. Follow [`SECURITY.md`](SECURITY.md).
+Do not report security vulnerabilities in public issues or pull requests. Follow [`SECURITY.md`](SECURITY.md).
