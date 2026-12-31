@@ -3556,6 +3556,43 @@
           },
           {
             "kind": "method",
+            "name": "writeFileAtomicAsync",
+            "description": "Asynchronous durable atomic write restricted to `addons/reze/data/`. Validates the path and symlink preconditions synchronously on the main thread, then queues the `.tmp` write, `fsync()`, `.bak` copy, atomic `rename`, and parent directory `fsync()` onto a dedicated background writer thread with per-path coalescing. Subsequent reads, deletes, existence checks, synchronous writes, and `flushFileWrites()` drain matching queued/in-flight writes first. Falls back to synchronous execution during reload transactions so rollback stays exact.",
+            "optional": false,
+            "parameters": [
+              {
+                "name": "relPath",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "content",
+                "type": "string",
+                "optional": false,
+                "rest": false
+              },
+              {
+                "name": "keepBackup",
+                "type": "boolean",
+                "optional": true,
+                "rest": false
+              }
+            ],
+            "returns": "boolean",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
+            "name": "flushFileWrites",
+            "description": "Synchronously drains all queued and in-flight `writeFileAtomicAsync()` disk writes.",
+            "optional": false,
+            "parameters": [],
+            "returns": "void",
+            "typeParameters": null
+          },
+          {
+            "kind": "method",
             "name": "listDir",
             "description": "Lists entries of a directory inside `addons/reze/{data,scripts,configs}/` or `addons/amxmodx/configs/reze/` (or those root dirs themselves), sorted ascending; missing or disallowed dirs yield `[]`.",
             "optional": false,

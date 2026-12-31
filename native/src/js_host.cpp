@@ -355,6 +355,7 @@ void Shutdown() {
     pbkdf2::ShutdownWorker();
     storage::Flush(true);
     storage::ShutdownWorker();
+    vm_internal::ShutdownFileWriter();
 
     if (g_active) {
         DestroyContextState(g_active);
@@ -678,6 +679,7 @@ void PumpFrame(double gameTime) {
 
 void RunIdleGC() {
     storage::Flush(true);
+    vm_internal::DrainFileWriter();
     if (g_rt) {
         JS_RunGC(g_rt);
     }

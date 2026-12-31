@@ -49,10 +49,14 @@ bool IsReloadCandidate(JSContext* ctx);
 bool IsReloadCandidateForeignEntity(JSContext* ctx, int entityId);
 JSValue RejectReloadCandidateMutation(JSContext* ctx, const char* operation);
 void RecordFileMutation(const std::filesystem::path& path);
+bool IsReloadTransactionActive();
 void BeginReloadTransaction();
 void CommitReloadTransaction();
 void RollbackReloadTransaction();
 void RecordCvarMutation(const std::string& name);
+void ReapFileWriterStatus();
+void DrainFileWriter();
+void ShutdownFileWriter();
 
 std::string StorageLoadJson(const std::string& ns, const std::string& key, bool& outFound);
 bool StorageSaveJson(const std::string& ns, const std::string& key, const std::string& jsonStr);

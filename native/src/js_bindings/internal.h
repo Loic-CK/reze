@@ -247,6 +247,8 @@ JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
 JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_writeFileAtomicAsync(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
+JSValue Server_flushFileWrites(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_deleteFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);
 JSValue Server_sha256(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv);

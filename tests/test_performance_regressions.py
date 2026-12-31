@@ -583,6 +583,233 @@ assert.equal(initCalls, 1, "window load must invoke init() exactly once");
                 server.server_close()
                 thread.join(timeout=5)
 
+    @unittest.skipUnless(shutil.which("g++"), "requires g++")
+    def test_async_file_writer_cpp_coalescing_ordering_durability_and_shutdown(self):
+        source = r"""
+#include "js_bindings/file_writer.h"
+
+#include <sys/stat.h>
+
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using reze::vm_internal::AsyncFileWriter;
+using reze::vm_internal::ValidateWriteTargetPaths;
+using reze::vm_internal::WriteFileAtomicDisk;
+
+static std::string ReadAll(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    assert(f.is_open());
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+static mode_t FileMode(const fs::path& p) {
+    struct stat st{};
+    assert(::stat(p.c_str(), &st) == 0);
+    return st.st_mode & 0777;
+}
+
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    const fs::path dir(argv[1]);
+    fs::create_directories(dir);
+
+    // 1. Durable async write + .bak creation + 0600 permissions + no leftover .tmp
+    {
+        AsyncFileWriter writer;
+        const fs::path p1 = dir / "p1.json";
+        std::string spawnErr;
+        assert(writer.Enqueue(p1, "{\"v\":1}", true, spawnErr));
+        writer.DrainPath(p1);
+        assert(writer.TakePendingError().empty());
+        assert(ReadAll(p1) == "{\"v\":1}");
+        assert(FileMode(p1) == 0600);
+        assert(!fs::exists(p1.string() + ".tmp"));
+
+        assert(writer.Enqueue(p1, "{\"v\":2}", true, spawnErr));
+        writer.DrainPath(p1.string() + ".bak");
+        assert(ReadAll(p1) == "{\"v\":2}");
+        assert(ReadAll(p1.string() + ".bak") == "{\"v\":1}");
+        assert(FileMode(p1.string() + ".bak") == 0600);
+
+        // 2. Coalescing rapid writes to the same path executes at most 1 pending write
+        //    after any in-flight write finishes.
+        const uint64_t beforeCoalesce = writer.CompletedWrites();
+        const fs::path pHot = dir / "hot.json";
+        for (int i = 0; i < 40; ++i) {
+            assert(writer.Enqueue(pHot, "{\"seq\":" + std::to_string(i) + "}", true, spawnErr));
+        }
+        writer.DrainAll();
+        const uint64_t delta = writer.CompletedWrites() - beforeCoalesce;
+        assert(ReadAll(pHot) == "{\"seq\":39}");
+        assert(delta >= 1 && delta <= 20);
+
+        // 3. Delete immediately after async write drains first so file is not resurrected.
+        const fs::path pDel = dir / "del.json";
+        assert(writer.Enqueue(pDel, "{\"del\":true}", true, spawnErr));
+        writer.DrainPath(pDel);
+        assert(fs::remove(pDel));
+        writer.DrainAll();
+        assert(!fs::exists(pDel));
+
+        // 4. 32-player burst enqueue latency on main thread must be < 1 ms.
+        const std::string payload(1024, 'x');
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 32; ++i) {
+            assert(writer.Enqueue(dir / ("player_" + std::to_string(i) + ".json"),
+                                  payload, true, spawnErr));
+        }
+        const double enqueueMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        assert(enqueueMs < 1.0);
+
+        // 5. Shutdown drains remaining queued writes and joins cleanly; restart works.
+        writer.Shutdown();
+        for (int i = 0; i < 32; ++i) {
+            assert(ReadAll(dir / ("player_" + std::to_string(i) + ".json")) == payload);
+        }
+        const fs::path pAfter = dir / "after_restart.json";
+        assert(writer.Enqueue(pAfter, "{\"restarted\":true}", true, spawnErr));
+        // Destructor must drain and join cleanly without calling DrainAll().
+    }
+    assert(ReadAll(dir / "after_restart.json") == "{\"restarted\":true}");
+
+    // 6. Symlink rejection on target, .tmp, and .bak paths.
+    {
+        const fs::path victim = dir / "victim.txt";
+        {
+            std::ofstream out(victim, std::ios::binary);
+            out << "untouched";
+        }
+        const fs::path symTarget = dir / "sym_target.json";
+        fs::create_symlink(victim, symTarget);
+        assert(!ValidateWriteTargetPaths(symTarget, true));
+        std::string err;
+        assert(!WriteFileAtomicDisk(symTarget, "clobber", true, err));
+        assert(ReadAll(victim) == "untouched");
+
+        const fs::path goodFile = dir / "good_with_sym_bak.json";
+        {
+            std::ofstream out(goodFile, std::ios::binary);
+            out << "existing";
+        }
+        fs::create_symlink(victim, goodFile.string() + ".bak");
+        assert(!ValidateWriteTargetPaths(goodFile, true));
+        assert(!WriteFileAtomicDisk(goodFile, "new", true, err));
+        assert(ReadAll(victim) == "untouched");
+
+        const fs::path tmpSymFile = dir / "good_with_sym_tmp.json";
+        fs::create_symlink(victim, tmpSymFile.string() + ".tmp");
+        assert(!ValidateWriteTargetPaths(tmpSymFile, true));
+        assert(!WriteFileAtomicDisk(tmpSymFile, "new", true, err));
+        assert(ReadAll(victim) == "untouched");
+    }
+
+    std::cout << "PASS: async_file_writer_cpp\n";
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="reze-file-writer-test-") as tmp:
+            exe = Path(tmp) / "file_writer_test"
+            work_dir = Path(tmp) / "data"
+            subprocess.run(
+                [
+                    "g++",
+                    "-std=c++20",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Wshadow",
+                    "-Wconversion",
+                    "-Werror",
+                    "-pthread",
+                    "-I",
+                    str(ROOT / "native/src"),
+                    "-x",
+                    "c++",
+                    "-",
+                    "-o",
+                    str(exe),
+                ],
+                input=source,
+                text=True,
+                check=True,
+            )
+            result = subprocess.run(
+                [str(exe), str(work_dir)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            self.assertIn("PASS: async_file_writer_cpp", result.stdout)
+
+    def test_profile_async_writes_and_disconnect_dedup_regression(self):
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "Node.js is required for profile persistence benchmark")
+        import os
+        env = dict(os.environ)
+        env.setdefault("REZE_BENCH_MAX_MS", "10.0")
+        result = subprocess.run(
+            [
+                node,
+                "--no-warnings",
+                "--experimental-vm-modules",
+                "tests/bench_sync_profile_writes.mjs",
+            ],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PASS: bench_sync_profile_writes", result.stdout)
+
+        # Verify native C++ drain/shutdown ordering hooks stay wired.
+        server_src = _strip_cpp_comments(
+            (ROOT / "native/src/js_bindings/server.cpp").read_text(encoding="utf-8")
+        )
+        for fn_pat in (
+            r"\bJSValue\s+Server_readFile\s*\(",
+            r"\bJSValue\s+Server_fileExists\s*\(",
+            r"\bJSValue\s+Server_deleteFile\s*\(",
+            r"\bJSValue\s+WriteFileImpl\s*\(",
+        ):
+            body = _extract_cpp_function(server_src, fn_pat)
+            self.assertIn("DrainFileWriterForPath(", body)
+
+        state_src = _strip_cpp_comments(
+            (ROOT / "native/src/js/state.cpp").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            "DrainFileWriter();",
+            _extract_cpp_function(state_src, r"\bvoid\s+BeginReloadTransaction\s*\("),
+        )
+        host_src = _strip_cpp_comments(
+            (ROOT / "native/src/js_host.cpp").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            "ShutdownFileWriter();",
+            _extract_cpp_function(host_src, r"\bvoid\s+Shutdown\s*\("),
+        )
+        events_src = _strip_cpp_comments(
+            (ROOT / "native/src/js/events.cpp").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            "DrainFileWriter();",
+            _extract_cpp_function(events_src, r"\bvoid\s+OnMapEnd\s*\("),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

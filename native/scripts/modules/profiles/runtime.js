@@ -11,6 +11,7 @@ export function registerProfileRuntime({
   loadProfileFile,
   markDirty,
   saveProfileNow,
+  savePlayerEconomy,
   flushAllProfiles,
   backupAllProfiles,
   resetPassword,
@@ -263,14 +264,26 @@ export function registerProfileRuntime({
   trackSub(reze.on("player_disconnect", (ev) => {
     const pid = slotToProfile.get(ev.playerId);
     if (!pid) return;
-    const profile = getCachedProfile(pid);
-    if (profile) saveProfileNow(profile);
     lastBoundProfile.set(ev.playerId, pid);
     slotToProfile.delete(ev.playerId);
+    // Sync dirty economy fields first so disconnect emits a single durable write
+    // containing updated credits, XP, level, and playtimeSec.
+    const savedViaEconomy =
+      typeof savePlayerEconomy === "function" && Boolean(savePlayerEconomy(ev.playerId));
+    if (!savedViaEconomy) {
+      const profile = getCachedProfile(pid);
+      if (profile) saveProfileNow(profile);
+    }
   }));
 
   trackSub(reze.on("map_end", () => {
+    for (const pid of slotToProfile.values()) {
+      markDirty(pid);
+    }
     flushAllProfiles(0);
+    if (typeof reze.server?.flushFileWrites === "function") {
+      reze.server.flushFileWrites();
+    }
   }));
 
   let tickCount = 0;
@@ -282,7 +295,6 @@ export function registerProfileRuntime({
       const profile = getCachedProfile(pid);
       if (profile) {
         profile.playtimeSec = (profile.playtimeSec || 0) + 1;
-        markDirty(pid);
       }
     }
     if (tickCount % 10 === 0) flushAllProfiles(6);

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Added native background file-writer queue (`reze.server.writeFileAtomicAsync` and `reze.server.flushFileWrites`) with per-path coalescing, crash-safe `.tmp` + `fsync` + `.bak` + `rename` + directory `fsync`, strict read/delete/reload/shutdown drain ordering, deduplicated `player_disconnect` profile saves, and decoupled 1 Hz `playtimeSec` tracking to eliminate main-thread persistence hitches.
 - Cloud Build reuses native ccache entries through GCS without pulling extra images. Only main builds refresh the cache.
 - Added a parallel Python test runner with configurable workers, slow modules first, and combined coverage reports.
 - Added behavioral tests for startup diagnostics, boss zones and commands,
