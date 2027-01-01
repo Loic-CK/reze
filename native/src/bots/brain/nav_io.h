@@ -259,4 +259,9 @@ inline bool ShouldReleaseCrouchForUpwardJump(bool traversalActive, OffMeshType t
            endZ > startZ + 32.f;
 }
 
+inline constexpr bool IsLinkOnCooldown(uint16_t linkId, uint16_t failedLinkId,
+                                       double now, double failedUntil) {
+    return linkId != kInvalidLink && linkId == failedLinkId && now < failedUntil;
+}
+
 } // namespace reze::bot_brain

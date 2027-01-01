@@ -45,6 +45,7 @@ struct MotorState {
     Vec3 progressPos{};
     double progressTime = -1;
     StuckAnchor stuckAnchor{};
+    uint16_t failedLinkId = kInvalidLink; double failedLinkUntil = -1.0;
     float stuckSec = 0;
     float lastZombieDelta = 10000.f;
     bool controlled = false, jumpNeedsCrouch = false, searched = false;
@@ -523,7 +524,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
     if (!traversal.active && bot.polyRef < h.nav.polyCount) {
         const Vec3 target = Plan(h, m, pos, bot.polyRef, now, astarBudget);
         const auto up = FindUpcomingTraversalLink(h.nav, m.corridor, m.corridorLinks, m.len, pos);
-        if (CanStartOffMeshLink(up.type, support, onLadder, inAir, inWater, up.endPoly < h.nav.polyCount && (h.flow.polyFlags[up.endPoly] & PendingBridge) != 0) && up.InRange(pos))
+        if (CanStartOffMeshLink(up.type, support, onLadder, inAir, inWater, up.endPoly < h.nav.polyCount && (h.flow.polyFlags[up.endPoly] & PendingBridge) != 0) && up.InRange(pos) && !IsLinkOnCooldown(up.linkId, m.failedLinkId, now, m.failedLinkUntil))
             StartTraversal(traversal, up, inWater);
         else {
             cmd.wishVelocity = Steer(h, m, bot, target, reachedGoal) * speed;
@@ -548,6 +549,7 @@ void Drive(HostState& h, int id, double now, const LaserObstacle* obstacles, siz
         if (step.failed) {
             Penalize(h, start, 150);
             Penalize(h, end, 150);
+            m.failedLinkId = linkId; m.failedLinkUntil = now + 1.5;
             m.nextSearch = now;
         }
         if (step.failed || step.succeeded) {

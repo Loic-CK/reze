@@ -245,3 +245,22 @@ constexpr bool AirControlDescendingOverUpwardLedgeAppliesFullAirBrake() {
     return riseOut.active && riseOut.wishVelocity.y < -10.f && riseOut.wishVelocity.y > -13.f;
 }
 static_assert(AirControlDescendingOverUpwardLedgeAppliesFullAirBrake());
+
+constexpr bool FlatChasmAtOneSeventyThreeUnitsRejectsSlowEmergencyLaunch() {
+    constexpr OffMeshLink jump{.start={2154.f,294.f,1898.f}, .end={2250.f,150.f,1898.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 634, 1, 2);
+    TraversalState sSlow, sFast;
+    StartTraversal(sSlow, link, false);
+    sSlow.phase = TraversalPhase::BuildSpeed;
+    const auto slowOut = StepTraversalFsm(sSlow, {.pos={2151.9f,297.2f,1898.f}, .vel={63.f,-118.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!slowOut.active || slowOut.jump || sSlow.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sFast, link, false);
+    sFast.phase = TraversalPhase::BuildSpeed;
+    const auto fastOut = StepTraversalFsm(sFast, {.pos={2151.9f,297.2f,1898.f}, .vel={95.f,-145.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
+}
+static_assert(FlatChasmAtOneSeventyThreeUnitsRejectsSlowEmergencyLaunch());

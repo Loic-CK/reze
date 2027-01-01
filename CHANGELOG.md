@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Added a per-bot `1.5s` failed-link cooldown (`IsLinkOnCooldown` in `nav_io.h`,
+  wired into `MotorState` in `brain_host.cpp` with unit checks in
+  `tests/bot_brain_extra_tests.h`) to break rapid closed-door jump loops, and
+  introduced `wideFlatGap` (`effectiveSpan >= 168.f && end.z >= start.z - 16.f`)
+  to require `0.62 * requiredSpeed` on wide-gap emergency launches in
+  `traversal_fsm.h` with a `constexpr` test in `traversal_fsm_extra_tests2.h`
+  (`TOTAL lk: 20 -> 8` all-time low [-60% vs R72, -20% vs R70]; `4/6` suites
+  at `lk=0` [`JP_S1`, `PK_20` (`17 -> 0`), `PC_20`, `PC_55` (`2 -> 0`)],
+  `PK_45` `st=79`/`tort=48.1`, `JP_S2` `tort=17.6`/`flow_disconnect=0`,
+  `PC_55` `off_f=0`/`flow_disconnect=0`, `so_to=0`).
 - Guarded `BuildSpeed`'s upward-jump falling shortcut with `along >= -16.f`
   for lower-ramp back-approaches, allowed non-`maxRangeJump` long jumps
   already past `start` (`along <= -2.f`) to launch at `0.30 * requiredSpeed`,

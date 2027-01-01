@@ -387,4 +387,10 @@ void TestShouldPreserveRecoveryHeading() {
     CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::CrouchJump, true, 0.f, 46.f));
     CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::CrouchJump, false, 0.f, 32.f));
     CHECK(!ShouldReleaseCrouchForUpwardJump(true, OffMeshType::Jump, false, 0.f, 20.f));
+
+    CHECK(IsLinkOnCooldown(7, 7, 10.0, 11.5));
+    CHECK(!IsLinkOnCooldown(8, 7, 10.0, 11.5));
+    CHECK(!IsLinkOnCooldown(kInvalidLink, kInvalidLink, 10.0, 11.5));
+    CHECK(!IsLinkOnCooldown(7, 7, 11.5, 11.5));
+    CHECK(!IsLinkOnCooldown(7, 7, 12.0, 11.5));
 }

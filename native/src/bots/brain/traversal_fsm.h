@@ -261,7 +261,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         out.jump = s.inWaterExit && s.end.z > in.pos.z + 8.f &&
                    (in.submerged || along <= 28.f || s.start.z > in.pos.z + 16.f);
         const float dropLead = (s.end.z < s.start.z - 16.f && fwdVel >= .85f * s.requiredSpeed) ? 0.10f : 0.08f;
-        const float emergencyFrac = maxRangeJump ? .62f : (along <= -2.f ? .30f : .35f);
+        const bool wideFlatGap = longJump && effectiveSpan >= 168.f && s.end.z >= s.start.z - 16.f;
+        const float emergencyFrac = wideFlatGap ? .62f : (along <= -2.f ? .30f : .35f);
         const bool edgeCross = !s.inWaterExit && span >= 112.f && range <= 40.f &&
             ((!divergingLat && along <= (maxRangeJump ? std::max(10.f, fwdVel * 0.075f) : std::max(14.f, fwdVel * dropLead)) && fwdVel >= .62f * s.requiredSpeed) ||
              (along <= 6.f && fwdVel >= emergencyFrac * s.requiredSpeed));
