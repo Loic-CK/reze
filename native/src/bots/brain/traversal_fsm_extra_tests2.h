@@ -264,3 +264,38 @@ constexpr bool FlatChasmAtOneSeventyThreeUnitsRejectsSlowEmergencyLaunch() {
     return fastOut.active && fastOut.jump && sFast.phase == TraversalPhase::ArmJump;
 }
 static_assert(FlatChasmAtOneSeventyThreeUnitsRejectsSlowEmergencyLaunch());
+
+constexpr bool ShortStepJumpSkipsRearAlignOffsetToAvoidNarrowBeamBackEdge() {
+    constexpr OffMeshLink jump{.start={-249.f,729.f,1464.f}, .end={-249.f,705.f,1498.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 635, 1, 2);
+    TraversalState s;
+    StartTraversal(s, link, false);
+    s.phase = TraversalPhase::Align;
+    const auto out = StepTraversalFsm(s, {.pos={-286.4f,744.3f,1464.f}, .vel={116.f,27.f,0.f}, .curPoly=1,
+                                          .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    return out.active && s.phase == TraversalPhase::BuildSpeed &&
+           out.wishVelocity.x > 0.f && out.wishVelocity.y < 0.f;
+}
+static_assert(ShortStepJumpSkipsRearAlignOffsetToAvoidNarrowBeamBackEdge());
+
+constexpr bool DivergingHighSpeedUpwardCrouchJumpWaitsToAlignBeforeLaunching() {
+    constexpr OffMeshLink jump{.start={1440.f,3088.f,-512.f}, .end={1416.f,3104.f,-450.2f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(jump, 636, 1, 2);
+    TraversalState sDiv, sConv;
+    StartTraversal(sDiv, link, false);
+    sDiv.phase = TraversalPhase::BuildSpeed;
+    sDiv.stateTimeSec = 0.15f;
+    const auto divOut = StepTraversalFsm(sDiv, {.pos={1435.5f,3082.3f,-512.f}, .vel={-283.f,34.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!divOut.active || divOut.jump || sDiv.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sConv, link, false);
+    sConv.phase = TraversalPhase::BuildSpeed;
+    sConv.stateTimeSec = 0.15f;
+    const auto convOut = StepTraversalFsm(sConv, {.pos={1435.5f,3082.3f,-512.f}, .vel={-180.f,160.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return convOut.active && convOut.jump && sConv.phase == TraversalPhase::ArmJump;
+}
+static_assert(DivergingHighSpeedUpwardCrouchJumpWaitsToAlignBeforeLaunching());

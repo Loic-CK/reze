@@ -208,7 +208,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
     case Align: {
         const Vec3 alignDir = norm(delta - dir * 24.f);
         const bool badFastAlign = dot(xy(in.vel), dir) > 120.f && dot(alignDir, dir) < 0.5f;
-        if (!s.inWaterExit && dot(delta, dir) > 12.f &&
+        if (!s.inWaterExit && len2D(s.end - s.start) >= 44.f && dot(delta, dir) > 12.f &&
             cabs(delta.x*dir.y - delta.y*dir.x) > 14.f &&
             s.stateTimeSec < .4f && !badFastAlign) {
             out.wishVelocity = alignDir * in.maxSpeed;
@@ -270,12 +270,14 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                                 ((fwdVel >= 60.f && latVel <= .55f * fwdVel) ||
                                  (s.stateTimeSec >= .25f && fwdVel >= 0.f && latVel <= 60.f));
         const float upLipAlong = span >= 44.f ? std::max(1.f, std::min(12.f, fwdVel * 0.08f)) : 1.f;
+        const bool badDiverge = upwardJump && divergingLat &&
+                                (latVel > 100.f || (span < 44.f && s.end.z >= s.start.z + 32.f && latVel > 60.f));
         const bool alignedTakeoff = (upwardJump ? (along <= upLipAlong && !divergingLat && !overshootingLat) : along <= 6.f) ||
-                                    (!overshootingLat && latVel <= .55f * fwdVel);
+                                    (!overshootingLat && !badDiverge && latVel <= .55f * fwdVel);
         const bool highWideUp = span >= 60.f && s.end.z >= s.start.z + 32.f;
         const bool lipSpeedReady = highWideUp ? fwdVel >= 110.f
             : (span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || s.stateTimeSec >= .12f));
-        const bool lipEdgeUrgent = s.stateTimeSec >= .08f &&
+        const bool lipEdgeUrgent = s.stateTimeSec >= .08f && !badDiverge &&
                                    along <= std::max(4.f, fwdVel * 0.08f) &&
                                    latOff <= 16.f && fwdVel >= 75.f && latVel <= fwdVel;
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&

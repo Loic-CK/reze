@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Skipped `Align`'s `24u` rear run-up offset on short `< 44u` hops so bots do
+  not back off narrow beams, and added a physical `badDiverge` guard
+  (`latVel > 100.f` or `span < 44.f && dz >= 32.f && latVel > 60.f` while
+  diverging) on upward `alignedTakeoff` and `lipEdgeUrgent` in
+  `traversal_fsm.h` with 2 `constexpr` regression tests in
+  `traversal_fsm_extra_tests2.h` (`st: 399 -> 335` all-time low [-16%],
+  `off_gnd: 74 -> 56` all-time low [-24%], `off_f: 85 -> 76`, `JP_S2`
+  `lk#449: 3 -> 0` / `st: 45 -> 21` / `tort: 17.6 -> 3.4`, `PK_45`
+  `lk#255`/`lk#749`/`lk#110 -> 0`, `PC_20` `45.2% -> 77.5/76.6%` / `lk=0`,
+  `PK_20` `70.8% -> 76.3/74.7%`, `PC_55` `100.0/99.6%` / `lk=0`, `so_to=0`).
 - Added a per-bot `1.5s` failed-link cooldown (`IsLinkOnCooldown` in `nav_io.h`,
   wired into `MotorState` in `brain_host.cpp` with unit checks in
   `tests/bot_brain_extra_tests.h`) to break rapid closed-door jump loops, and
