@@ -3,7 +3,7 @@
  *
  * Native implementation:
  *  - Crash-proof per-player profile store under `addons/reze/data/profiles/`
- *    (atomic writes via `reze.server.writeFileAtomic` with `.bak` rotation,
+ *    (atomic writes via `reze.server.writeFileAtomicAsync` / `writeFileAtomic` with `.bak` rotation,
  *    corrupt-file quarantine + `.bak` recovery on read)
  *  - Unified Schema v1 profile: authIds, account (username/salt/passHash/tokenHashes),
  *    economy (credits/xp/level), rpg allocations, career stats, feats
@@ -146,9 +146,23 @@ export function updateExtension(playerIdOrProfile, namespace, updaterOrPatch) {
 // Index (_index.json)
 // ============================================================================
 
+function writeAtomicAsync(relPath, content, keepBackup = true) {
+  if (typeof reze.server.writeFileAtomicAsync === "function") {
+    return reze.server.writeFileAtomicAsync(relPath, content, keepBackup);
+  }
+  return reze.server.writeFileAtomic(relPath, content, keepBackup);
+}
+
+function flushPendingFileWrites() {
+  if (typeof reze.server.flushFileWrites === "function") {
+    reze.server.flushFileWrites();
+  }
+}
+
 function saveIndex() {
-  reze.server.writeFileAtomic(INDEX_FILE, JSON.stringify(index, null, 2), true);
-  indexDirty = false;
+  if (writeAtomicAsync(INDEX_FILE, JSON.stringify(index, null, 2), true)) {
+    indexDirty = false;
+  }
 }
 
 function indexProfile(profile) {
@@ -326,7 +340,7 @@ export function loadProfileFile(profileId, pinCache = true) {
 export function saveProfileNow(profile) {
   if (!profile || !isSafeProfileId(profile.profileId)) return false;
   profile.lastSeenAt = nowSec();
-  const ok = reze.server.writeFileAtomic(
+  const ok = writeAtomicAsync(
     profilePath(profile.profileId),
     JSON.stringify(profile, null, 2),
     true
@@ -820,8 +834,18 @@ export function isProfileLocked(profile) {
  * slot bindings so connected players keep their bound profile across reload.
  */
 export function snapshotProfiles() {
-  const flushed = flushAllProfiles(0);
+  for (const pid of slotToProfile.values()) {
+    markDirty(pid);
+  }
+  let econSaved = 0;
+  if (typeof econ.savePlayer === "function") {
+    for (const slot of slotToProfile.keys()) {
+      if (econ.savePlayer(slot)) econSaved++;
+    }
+  }
+  const flushed = econSaved + flushAllProfiles(0);
   if (indexDirty) saveIndex();
+  flushPendingFileWrites();
   reze.state?.set?.(RELOAD_BINDINGS_KEY, {
     slotToProfile: [...slotToProfile.entries()],
     lastBoundProfile: [...lastBoundProfile.entries()],
@@ -893,6 +917,8 @@ export function initProfiles() {
     loadProfileFile,
     markDirty,
     saveProfileNow,
+    savePlayerEconomy: (id) =>
+      typeof econ.savePlayer === "function" ? econ.savePlayer(id) : false,
     flushAllProfiles,
     backupAllProfiles,
     resetPassword: resetPasswordAsync,

@@ -54,6 +54,9 @@ export function registerEconomyListeners({
 
   track(reze.on("map_end", () => {
     saveAllPlayers();
+    if (typeof reze.server?.flushFileWrites === "function") {
+      reze.server.flushFileWrites();
+    }
   }));
 
   track(core.on("round_start", () => {

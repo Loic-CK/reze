@@ -1,4 +1,5 @@
 #include "js_bindings/internal.h"
+#include "js_bindings/file_writer.h"
 #include "crypto_sha256.h"
 
 #include <fcntl.h>
@@ -238,10 +239,56 @@ JSValue Server_radiusDamage(JSContext* ctx, JSValueConst /*tv*/, int argc, JSVal
     return JS_UNDEFINED;
 }
 
+namespace {
+
+AsyncFileWriter g_fileWriter;
+
+void DrainFileWriterForPath(const std::filesystem::path& full) {
+    g_fileWriter.DrainPath(full);
+    ReapFileWriterStatus();
+}
+
+void DrainFileWriterForDir(const std::filesystem::path& dir) {
+    g_fileWriter.DrainDir(dir);
+    ReapFileWriterStatus();
+}
+
+JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBackup) {
+    if (argc < 2) return JS_FALSE;
+    std::filesystem::path full;
+    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    DrainFileWriterForPath(full);
+
+    const std::string content = ToStdString(ctx, argv[1]);
+    std::string err;
+    const bool ok = WriteFileAtomicDisk(full, content, keepBackup, err, RecordFileMutation);
+    return ok ? JS_TRUE : JS_FALSE;
+}
+
+} // namespace
+
+void ReapFileWriterStatus() {
+    const std::string err = g_fileWriter.TakePendingError();
+    if (!err.empty()) {
+        engine::LogError(err.c_str());
+    }
+}
+
+void DrainFileWriter() {
+    g_fileWriter.DrainAll();
+    ReapFileWriterStatus();
+}
+
+void ShutdownFileWriter() {
+    g_fileWriter.Shutdown();
+    ReapFileWriterStatus();
+}
+
 JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_NULL;
     std::filesystem::path full;
     if (!ResolveSafeRelativePath(ToStdString(ctx, argv[0]), full)) return JS_NULL;
+    DrainFileWriterForPath(full);
     std::ifstream f(full, std::ios::binary);
     if (!f.is_open()) return JS_NULL;
     std::ostringstream ss;
@@ -249,114 +296,6 @@ JSValue Server_readFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCo
     const std::string content = ss.str();
     return JS_NewStringLen(ctx, content.c_str(), content.size());
 }
-
-namespace {
-
-JSValue WriteFileImpl(JSContext* ctx, int argc, JSValueConst* argv, bool keepBackup) {
-    if (argc < 2) return JS_FALSE;
-    std::filesystem::path full;
-    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
-    std::error_code ec;
-    if (std::filesystem::is_symlink(full, ec)) return JS_FALSE;
-    if (std::filesystem::is_directory(full, ec)) return JS_FALSE;
-    if (!full.parent_path().empty()) {
-        std::filesystem::create_directories(full.parent_path(), ec);
-    }
-
-    const std::string content = ToStdString(ctx, argv[1]);
-    const std::string tmpPath = full.string() + ".tmp";
-
-    const int fd = ::open(tmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
-    if (fd < 0) return JS_FALSE;
-    ::chmod(tmpPath.c_str(), 0600);
-
-    const char* data = content.data();
-    size_t remaining = content.size();
-    bool writeOk = true;
-    while (remaining > 0) {
-        const ssize_t n = ::write(fd, data, remaining);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            writeOk = false;
-            break;
-        }
-        if (n == 0) {
-            writeOk = false;
-            break;
-        }
-        data += n;
-        remaining -= static_cast<size_t>(n);
-    }
-    // Only keepBackup == true callers (profiles, auth, bans) pay for durable
-    // file + directory fsync; routine/ephemeral writes skip both fsync calls.
-    if (keepBackup && ::fsync(fd) != 0) writeOk = false;
-    if (::close(fd) != 0) writeOk = false;
-    if (!writeOk) {
-        std::error_code uec;
-        std::filesystem::remove(tmpPath, uec);
-        return JS_FALSE;
-    }
-
-    if (keepBackup) {
-        std::error_code bec;
-        const std::filesystem::path backupPath = full.string() + ".bak";
-        // Refuse to write through a symlinked .bak: copy_file would follow the
-        // link and clobber its target. Hard stat errors are refused too. A
-        // .bak that does not exist yet (ENOENT/ENOTDIR) is fine — there is
-        // nothing to write through — but libstdc++ still sets ec for missing
-        // paths, so ec must be compared, not just truth-tested.
-        const std::filesystem::file_status bakStatus =
-            std::filesystem::symlink_status(backupPath, bec);
-        const bool bakMissing = bec == std::errc::no_such_file_or_directory ||
-                                bec == std::errc::not_a_directory;
-        if (bakStatus.type() == std::filesystem::file_type::symlink ||
-            (bec && !bakMissing)) {
-            std::error_code uec;
-            std::filesystem::remove(tmpPath, uec);
-            return JS_FALSE;
-        }
-        std::error_code fec;
-        if (std::filesystem::is_regular_file(full, fec) &&
-            std::filesystem::file_size(full, fec) > 0) {
-            RecordFileMutation(backupPath);
-            std::filesystem::copy_file(full, backupPath,
-                                       std::filesystem::copy_options::overwrite_existing, fec);
-            if (fec) {
-                std::error_code uec;
-                std::filesystem::remove(tmpPath, uec);
-                return JS_FALSE;
-            }
-            ::chmod(backupPath.c_str(), 0600);
-        }
-    }
-
-    // Snapshot pre-write contents immediately before rename (not before temp
-    // write / backup checks) so failed preconditions avoid needless file
-    // reads while reload-transaction rollback remains exact.
-    RecordFileMutation(full);
-    std::error_code rec;
-    std::filesystem::rename(tmpPath, full, rec);
-    if (rec) {
-        std::error_code uec;
-        std::filesystem::remove(tmpPath, uec);
-        return JS_FALSE;
-    }
-
-    if (keepBackup) {
-#ifdef O_DIRECTORY
-        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY | O_DIRECTORY);
-#else
-        const int dfd = ::open(full.parent_path().c_str(), O_RDONLY);
-#endif
-        if (dfd >= 0) {
-            ::fsync(dfd);
-            ::close(dfd);
-        }
-    }
-    return JS_TRUE;
-}
-
-} // namespace
 
 JSValue Server_writeFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     return WriteFileImpl(ctx, argc, argv, false);
@@ -366,6 +305,7 @@ JSValue Server_fileExists(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValue
     if (argc < 1) return JS_FALSE;
     std::filesystem::path full;
     if (!ResolveSafeRelativePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    DrainFileWriterForPath(full);
     std::error_code ec;
     return JS_NewBool(ctx, std::filesystem::exists(full, ec));
 }
@@ -560,6 +500,36 @@ JSValue Server_writeFileAtomic(JSContext* ctx, JSValueConst /*tv*/, int argc, JS
     return WriteFileImpl(ctx, argc, argv, keepBackup);
 }
 
+JSValue Server_writeFileAtomicAsync(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
+    ReapFileWriterStatus();
+    if (argc < 2) return JS_FALSE;
+    const bool keepBackup = argc < 3 ? true : ToBool(ctx, argv[2], true);
+    // During reload candidate evaluation, keep writes synchronous so
+    // RecordFileMutation / RollbackReloadTransaction stays exact.
+    if (IsReloadCandidate(ctx) || IsReloadTransactionActive()) {
+        return WriteFileImpl(ctx, argc, argv, keepBackup);
+    }
+
+    std::filesystem::path full;
+    if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    if (!ValidateWriteTargetPaths(full, keepBackup)) return JS_FALSE;
+
+    std::string content = ToStdString(ctx, argv[1]);
+    std::string spawnErr;
+    if (!g_fileWriter.Enqueue(std::move(full), std::move(content), keepBackup, spawnErr)) {
+        if (!spawnErr.empty()) {
+            engine::LogError(spawnErr.c_str());
+        }
+        return JS_FALSE;
+    }
+    return JS_TRUE;
+}
+
+JSValue Server_flushFileWrites(JSContext* /*ctx*/, JSValueConst /*tv*/, int /*argc*/, JSValueConst* /*argv*/) {
+    DrainFileWriter();
+    return JS_UNDEFINED;
+}
+
 JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueConst* argv) {
     JSValue arr = JS_NewArray(ctx);
     if (argc < 1) return arr;
@@ -568,6 +538,7 @@ JSValue Server_listDir(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValueCon
     if (!ResolveSafeListPath(rel, full)) {
         return arr;
     }
+    DrainFileWriterForDir(full);
     std::error_code ec;
     if (!std::filesystem::is_directory(full, ec)) return arr;
     std::vector<std::string> names;
@@ -588,6 +559,7 @@ JSValue Server_deleteFile(JSContext* ctx, JSValueConst /*tv*/, int argc, JSValue
     if (argc < 1) return JS_FALSE;
     std::filesystem::path full;
     if (!ResolveSafeWritePath(ToStdString(ctx, argv[0]), full)) return JS_FALSE;
+    DrainFileWriterForPath(full);
     std::error_code ec;
     if (!std::filesystem::exists(full, ec) || std::filesystem::is_directory(full, ec)) return JS_FALSE;
     RecordFileMutation(full);

@@ -94,7 +94,12 @@ bool IsReloadCandidateForeignEntity(JSContext* ctx, int entityId) {
            (!state || !state->ownedEntities.contains(entityId));
 }
 
+bool IsReloadTransactionActive() {
+    return g_reloadTransactionActive;
+}
+
 void BeginReloadTransaction() {
+    DrainFileWriter();
     g_reloadTransactionActive = true;
     g_hotStateSnapshot = g_hotState;
     g_cvarSnapshot.clear();

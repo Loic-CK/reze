@@ -245,6 +245,8 @@ int InitRezeModule(JSContext* ctx, JSModuleDef* m) {
     SetMethod(ctx, server, "writeFile", Server_writeFile, 2);
     SetMethod(ctx, server, "fileExists", Server_fileExists, 1);
     SetMethod(ctx, server, "writeFileAtomic", Server_writeFileAtomic, 3);
+    SetMethod(ctx, server, "writeFileAtomicAsync", Server_writeFileAtomicAsync, 3);
+    SetMethod(ctx, server, "flushFileWrites", Server_flushFileWrites, 0);
     SetMethod(ctx, server, "listDir", Server_listDir, 1);
     SetMethod(ctx, server, "deleteFile", Server_deleteFile, 1);
     SetMethod(ctx, server, "sha256", Server_sha256, 1);

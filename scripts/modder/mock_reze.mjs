@@ -428,6 +428,11 @@ export function createRezeMock(options = {}) {
         mock.addVirtualFile(p, content);
         return true;
       },
+      writeFileAtomicAsync(p, content) {
+        mock.addVirtualFile(p, content);
+        return true;
+      },
+      flushFileWrites() {},
       deleteFile(p) { return files.delete(String(p)); },
       sha256(text) { return createHash("sha256").update(String(text ?? "")).digest("hex"); },
       randomHex(bytes = 16) {

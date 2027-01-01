@@ -29,6 +29,7 @@ void OnMapEnd() {
     if (const auto [state, listeners] = LookupActive("map_end"); listeners) {
         DispatchResolved(state, "map_end", *listeners, 0, nullptr);
     }
+    vm_internal::DrainFileWriter();
     vm::RunIdleGC();
 }
 
@@ -42,6 +43,7 @@ void OnFrameTick10Hz(double gameTime) {
 
 void OnFrameTick1Hz(double gameTime) {
     storage::Flush(false);
+    vm_internal::ReapFileWriterStatus();
     const auto [state, listeners] = LookupActive("tick_1hz");
     if (!listeners) return;
     JSValue arg = JS_NewFloat64(state->ctx, gameTime);

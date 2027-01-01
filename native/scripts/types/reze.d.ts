@@ -873,6 +873,17 @@ declare module "reze" {
      * for transient IPC files.
      */
     writeFileAtomic(relPath: string, content: string, keepBackup?: boolean): boolean;
+    /**
+     * Asynchronous durable atomic write restricted to `addons/reze/data/`. Validates the path and
+     * symlink preconditions synchronously on the main thread, then queues the `.tmp` write,
+     * `fsync()`, `.bak` copy, atomic `rename`, and parent directory `fsync()` onto a dedicated
+     * background writer thread with per-path coalescing. Subsequent reads, deletes, existence
+     * checks, synchronous writes, and `flushFileWrites()` drain matching queued/in-flight writes
+     * first. Falls back to synchronous execution during reload transactions so rollback stays exact.
+     */
+    writeFileAtomicAsync(relPath: string, content: string, keepBackup?: boolean): boolean;
+    /** Synchronously drains all queued and in-flight `writeFileAtomicAsync()` disk writes. */
+    flushFileWrites(): void;
     /** Lists entries of a directory inside `addons/reze/{data,scripts,configs}/` or `addons/amxmodx/configs/reze/` (or those root dirs themselves), sorted ascending; missing or disallowed dirs yield `[]`. */
     listDir(relPath: string): string[];
     /** Deletes a file inside `addons/reze/data/`; returns false for missing paths and directories. */
