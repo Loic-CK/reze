@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Widened `lipFlat` diagonal-beam approach range (`24.f -> 32.f`) and tightened
+  `badDiverge`'s narrow upward threshold when already off-center
+  (`latOff > 10.f ? 35.f : 60.f`) in `traversal_fsm.h`, with paired
+  `constexpr` regression tests (`645`–`646`) in `traversal_fsm_extra_tests2.h`
+  (`TOTAL lk: 11 -> 8` tied all-time low [-27%], `off_f: 86 -> 75` all-time
+  low, `PK_45 lk=1`, `JP_S1 lk=0`/`st=10`/`tort=4.5`, `PC_55 lk=0`,
+  `lk#52`/`lk#831`/`lk#748`/`lk#735`/`lk#829 -> 0`).
 - Hardened upward lip launch, long-jump crouch-tuck, and front-lip rebound in
   `traversal_fsm.h` (`highWideUp` on `span >= 60.f && upwardJump`,
   `highShortUp` gating the `0.12s` `lipSpeedReady` fallback and

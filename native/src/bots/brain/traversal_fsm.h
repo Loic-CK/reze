@@ -272,7 +272,8 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                                  (s.stateTimeSec >= .25f && fwdVel >= 0.f && latVel <= 60.f));
         const float upLipAlong = span >= 44.f ? std::max(1.f, std::min(12.f, fwdVel * 0.08f)) : 1.f;
         const bool badDiverge = upwardJump && divergingLat &&
-                                ((latOff > 6.f && latVel > 100.f) || (span < 44.f && s.end.z >= s.start.z + 32.f && latVel > 60.f));
+                                ((latOff > 6.f && latVel > 100.f) ||
+                                 (span < 44.f && s.end.z >= s.start.z + 32.f && latVel > (latOff > 10.f ? 35.f : 60.f)));
         const bool alignedTakeoff = (upwardJump ? (along <= upLipAlong && !divergingLat && !overshootingLat) : along <= 6.f) ||
                                     (!overshootingLat && !badDiverge && latVel <= .55f * fwdVel);
         const bool highWideUp = span >= 60.f && upwardJump;
@@ -288,7 +289,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
                            along <= std::max(10.f, fwdVel * 0.11f) && range <= 24.f &&
                            ((lipSpeedReady && alignedTakeoff) || lipEdgeUrgent);
         const bool lipFlat = !s.inWaterExit && !longJump && !tightUpCrouch && !upwardJump && !stepDrop &&
-                             along <= std::max(6.f, fwdVel * 0.08f) && range <= 24.f && fwdVel >= 80.f && !divergingLat;
+                             along <= std::max(6.f, fwdVel * 0.08f) && range <= 32.f && fwdVel >= 80.f && !divergingLat;
         const bool wallBlockedUp = upwardJump && !longJump && !s.inWaterExit && !tightUpCrouch &&
             span <= 36.f && along <= 12.f && range <= 28.f && fwdVel >= -5.f && fwdVel <= 15.f &&
             latVel <= 25.f && s.stateTimeSec >= .25f;

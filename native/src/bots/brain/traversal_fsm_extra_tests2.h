@@ -483,3 +483,43 @@ constexpr bool AirControlFrontLipReboundOverUpwardLedgePushesForward() {
     return settledOut.active && settledOut.wishVelocity.y == 0.f;
 }
 static_assert(AirControlFrontLipReboundOverUpwardLedgePushesForward());
+
+constexpr bool LipFlatLaunchesConvergingDiagonalBeamApproachBeyondTwentyFourUnits() {
+    constexpr OffMeshLink jump{.start={-321.f,753.f,1464.f}, .end={-289.f,729.f,1464.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 645, 1, 2);
+    TraversalState sConv, sDiv;
+    StartTraversal(sConv, link, false);
+    sConv.phase = TraversalPhase::BuildSpeed;
+    const auto convOut = StepTraversalFsm(sConv, {.pos={-312.3f,775.5f,1464.f}, .vel={96.f,-123.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!convOut.active || !convOut.jump || sConv.phase != TraversalPhase::ArmJump) return false;
+
+    StartTraversal(sDiv, link, false);
+    sDiv.phase = TraversalPhase::BuildSpeed;
+    const auto divOut = StepTraversalFsm(sDiv, {.pos={-312.3f,775.5f,1464.f}, .vel={150.f,20.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return divOut.active && !divOut.jump && sDiv.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(LipFlatLaunchesConvergingDiagonalBeamApproachBeyondTwentyFourUnits());
+
+constexpr bool OffCenterDivergingHighShortJumpWaitsAboveThirtyFiveLatVel() {
+    constexpr OffMeshLink jump{.start={-289.f,2577.f,1388.f}, .end={-273.f,2601.f,1450.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    const auto link = OrientLink(jump, 646, 1, 2);
+    TraversalState sDiv, sConv;
+    StartTraversal(sDiv, link, false);
+    sDiv.phase = TraversalPhase::BuildSpeed;
+    sDiv.stateTimeSec = 0.14f;
+    const auto divOut = StepTraversalFsm(sDiv, {.pos={-304.6f,2576.5f,1388.f}, .vel={11.f,106.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!divOut.active || divOut.jump || sDiv.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sConv, link, false);
+    sConv.phase = TraversalPhase::BuildSpeed;
+    sConv.stateTimeSec = 0.14f;
+    const auto convOut = StepTraversalFsm(sConv, {.pos={-304.6f,2576.5f,1388.f}, .vel={90.f,70.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return convOut.active && convOut.jump && sConv.phase == TraversalPhase::ArmJump;
+}
+static_assert(OffCenterDivergingHighShortJumpWaitsAboveThirtyFiveLatVel());
