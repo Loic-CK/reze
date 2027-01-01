@@ -70,7 +70,7 @@ inline bool WriteFileAtomicDisk(
         outError = "[ReZE-JS ERROR] Failed to open " + tmpPath + " for atomic write\n";
         return false;
     }
-    ::chmod(tmpPath.c_str(), 0600);
+    ::fchmod(fd, 0600);
 
     const char* data = content.data();
     size_t remaining = content.size();
@@ -221,14 +221,22 @@ public:
     void DrainPath(const std::filesystem::path& full) {
         const std::string key = NormalizeKey(full);
         std::string baseKey;
+        std::string bakKey;
+        std::string tmpKey;
         if (key.size() > 4 &&
             (key.compare(key.size() - 4, 4, ".bak") == 0 ||
              key.compare(key.size() - 4, 4, ".tmp") == 0)) {
             baseKey = key.substr(0, key.size() - 4);
+        } else {
+            bakKey = key + ".bak";
+            tmpKey = key + ".tmp";
         }
         std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait(lock, [this, &key, &baseKey] {
-            return !IsKeyBusyLocked(key) && (baseKey.empty() || !IsKeyBusyLocked(baseKey));
+        cv_.wait(lock, [this, &key, &baseKey, &bakKey, &tmpKey] {
+            return !IsKeyBusyLocked(key) &&
+                   (baseKey.empty() || !IsKeyBusyLocked(baseKey)) &&
+                   (bakKey.empty() || !IsKeyBusyLocked(bakKey)) &&
+                   (tmpKey.empty() || !IsKeyBusyLocked(tmpKey));
         });
     }
 
@@ -236,11 +244,11 @@ public:
         const std::string dirKey = NormalizeKey(dir);
         std::unique_lock<std::mutex> lock(mutex_);
         cv_.wait(lock, [this, &dirKey] {
-            if (inFlight_ && inFlightParentKey_ == dirKey) {
+            if (inFlight_ && IsParentWithinDir(inFlightParentKey_, dirKey)) {
                 return false;
             }
             for (const auto& [k, job] : pendingByKey_) {
-                if (job.parentKey == dirKey) {
+                if (IsParentWithinDir(job.parentKey, dirKey)) {
                     return false;
                 }
             }
@@ -281,6 +289,18 @@ public:
     }
 
 private:
+    static bool IsParentWithinDir(const std::string& parentKey, const std::string& dirKey) {
+        if (parentKey == dirKey) {
+            return true;
+        }
+        if (dirKey == "/") {
+            return !parentKey.empty() && parentKey[0] == '/';
+        }
+        return parentKey.size() > dirKey.size() &&
+               parentKey.compare(0, dirKey.size(), dirKey) == 0 &&
+               parentKey[dirKey.size()] == '/';
+    }
+
     static std::string NormalizeKey(const std::filesystem::path& p) {
         std::string s = p.lexically_normal().string();
         while (s.size() > 1 && s.back() == '/') {

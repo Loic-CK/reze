@@ -3,7 +3,7 @@
  *
  * Native implementation:
  *  - Crash-proof per-player profile store under `addons/reze/data/profiles/`
- *    (atomic writes via `reze.server.writeFileAtomic` with `.bak` rotation,
+ *    (atomic writes via `reze.server.writeFileAtomicAsync` / `writeFileAtomic` with `.bak` rotation,
  *    corrupt-file quarantine + `.bak` recovery on read)
  *  - Unified Schema v1 profile: authIds, account (username/salt/passHash/tokenHashes),
  *    economy (credits/xp/level), rpg allocations, career stats, feats
@@ -160,8 +160,9 @@ function flushPendingFileWrites() {
 }
 
 function saveIndex() {
-  writeAtomicAsync(INDEX_FILE, JSON.stringify(index, null, 2), true);
-  indexDirty = false;
+  if (writeAtomicAsync(INDEX_FILE, JSON.stringify(index, null, 2), true)) {
+    indexDirty = false;
+  }
 }
 
 function indexProfile(profile) {
@@ -836,7 +837,13 @@ export function snapshotProfiles() {
   for (const pid of slotToProfile.values()) {
     markDirty(pid);
   }
-  const flushed = flushAllProfiles(0);
+  let econSaved = 0;
+  if (typeof econ.savePlayer === "function") {
+    for (const slot of slotToProfile.keys()) {
+      if (econ.savePlayer(slot)) econSaved++;
+    }
+  }
+  const flushed = econSaved + flushAllProfiles(0);
   if (indexDirty) saveIndex();
   flushPendingFileWrites();
   reze.state?.set?.(RELOAD_BINDINGS_KEY, {

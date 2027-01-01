@@ -119,9 +119,6 @@ function drainQueue() {
     }
   } finally {
     processing = false;
-    Atomics.store(signal, 1, 0);
-    Atomics.add(signal, 0, 1);
-    Atomics.notify(signal, 0);
   }
 }
 
@@ -424,13 +421,37 @@ try {
   );
   JSON.parse(fs.readFileSync(resolveRel(`${targetRel}.bak`), "utf8"));
 
-  // 4. Verify map_end and snapshotProfiles drain synchronously.
+  // 4. Verify map_end and snapshotProfiles deduplicate dirty-economy writes and drain synchronously.
+  const mapEndPlayer = players[1];
+  const mapEndProfile = profiles.getLoadedProfile(mapEndPlayer.id);
+  const mapEndRel = `addons/reze/data/profiles/${mapEndProfile.profileId}.json`;
+  economy.addCredits(mapEndPlayer.id, 33, "bonus", false);
+  const expectedMapEndCredits = economy.getCredits(mapEndPlayer.id);
+  counters.writesByPath.clear();
   const flushesBefore = counters.flushes;
   nativeBus.emit("map_end");
   assert.ok(counters.flushes > flushesBefore, "map_end must drain async file writes");
+  assert.equal(
+    counters.writesByPath.get(mapEndRel),
+    1,
+    "map_end with dirty economy must emit exactly one profile write"
+  );
+  const mapEndPersisted = JSON.parse(fs.readFileSync(resolveRel(mapEndRel), "utf8"));
+  assert.equal(mapEndPersisted.economy.credits, expectedMapEndCredits);
+
+  economy.addCredits(mapEndPlayer.id, 44, "bonus", false);
+  const expectedSnapCredits = economy.getCredits(mapEndPlayer.id);
+  counters.writesByPath.clear();
   const flushesBeforeSnap = counters.flushes;
   profiles.snapshotProfiles();
   assert.ok(counters.flushes > flushesBeforeSnap, "snapshotProfiles must drain async file writes");
+  assert.equal(
+    counters.writesByPath.get(mapEndRel),
+    1,
+    "snapshotProfiles with dirty economy must emit exactly one profile write"
+  );
+  const snapPersisted = JSON.parse(fs.readFileSync(resolveRel(mapEndRel), "utf8"));
+  assert.equal(snapPersisted.economy.credits, expectedSnapCredits);
 
   const maxMs = Number(process.env.REZE_BENCH_MAX_MS || 1.0);
   const medTickMs = median(tick10sLatencies);

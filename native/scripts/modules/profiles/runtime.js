@@ -280,6 +280,11 @@ export function registerProfileRuntime({
     for (const pid of slotToProfile.values()) {
       markDirty(pid);
     }
+    if (typeof savePlayerEconomy === "function") {
+      for (const slot of slotToProfile.keys()) {
+        savePlayerEconomy(slot);
+      }
+    }
     flushAllProfiles(0);
     if (typeof reze.server?.flushFileWrites === "function") {
       reze.server.flushFileWrites();
@@ -294,6 +299,8 @@ export function registerProfileRuntime({
       if (!p || !p.connected || p.bot || p.hltv) continue;
       const profile = getCachedProfile(pid);
       if (profile) {
+        // Intentionally skip markDirty here to avoid idle periodic writes;
+        // playtimeSec persists on disconnect, map_end, and reload snapshots.
         profile.playtimeSec = (profile.playtimeSec || 0) + 1;
       }
     }
