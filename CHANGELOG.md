@@ -40,6 +40,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hardened upward lip launch, long-jump crouch-tuck, and front-lip rebound in
+  `traversal_fsm.h` (`highWideUp` on `span >= 60.f && upwardJump`,
+  `highShortUp` gating the `0.12s` `lipSpeedReady` fallback and
+  `minWaitSpeedOk`, tightened `wallBlockedUp`, `needTakeoffHeight` wait-timer
+  reset bounded by `totalTimeSec < 1.2f`, `badDiverge` center-line carveout
+  `latOff > 6.f`, `lipEdgeUrgent` `0.09f` lead / converging `20u` offset /
+  `150u/s` upward cap, `overUpwardLedge` front-lip rebound push, and mid-air
+  crouch-tuck on all `longJump`s) with 8 paired `constexpr` regression tests
+  (`637`–`644`) in `traversal_fsm_extra_tests2.h` (`PK_20` flow
+  `76.3% -> 85.6/84.4%` best ever, `PC_55` `st: 100 -> 70` best ever [-30%],
+  `3/6` suites `off_f=0`/`off_gnd=0` [`JP_S1`, `PC_20`, `PC_55`],
+  `lk#1012`/`lk#132`/`lk#982 -> 0`, `so_to=0`, `TOTAL lk=11`, `st=394`).
 - Skipped `Align`'s `24u` rear run-up offset on short `< 44u` hops so bots do
   not back off narrow beams, and added a physical `badDiverge` guard
   (`latVel > 100.f` or `span < 44.f && dz >= 32.f && latVel > 60.f` while
