@@ -40,6 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Enforced GoldSrc vertical jump feasibility (`s.end.z - in.pos.z > 64.f` in
+  `needTakeoffHeight`), extended `lowVentEntry` full-duck wait
+  (`0.42s -> 0.55s`), closed `overUpwardLedge`'s `[0, 8]` forward-motion gap
+  that fell through to runtime reverse braking, scaled descending
+  `overUpwardLedge` air-braking for high-speed overshoots and far drift
+  (`pastEnd > 16.f`), gated `lipSpeedReady`'s `0.12s` fallback against
+  off-center crawls, allowed `1.25x` cross-velocity on converging past-lip
+  upward launches, and lowered mid-air upward crouch-tuck from `+32u` to
+  `> kStepHeight` in `traversal_fsm.h` with updated/added `constexpr`
+  regression tests (`624`, `644`, `650`, `651`, `653`–`657`) in
+  `traversal_fsm_extra_tests2.h` (`TOTAL lk: 8 -> 6` all-time low [-25%],
+  `st: 407 -> 387`, `off_f: 70 -> 46` all-time low [-34%],
+  `off_gnd: 40 -> 5` all-time low [-87.5%, 5/6 suites at 0], `dth=1`,
+  `so_to=0`, `PK_45` `100.0/100.0%` / `lk=2` / `st=77`, `JP_S2` `lk=1` /
+  `st=49`, `PC_20` `lk=0` / `st=56`, `PC_55` `lk=0`).
 - Fixed ladder top completion-before-timeout (`ladderReachedTop`), rising
   upward airborne `BuildSpeed` shortcut, high-arc `+96u` upward `AirControl`
   air-strafe, `lowVentEntry` (`crouchEnd`) early-crouch full-duck wait with a

@@ -259,8 +259,9 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool overshootingLat = in.onGround && upwardJump && !longJump && !s.inWaterExit &&
                                      latVel > 160.f && latVel > 2.f * std::max(0.f, fwdVel);
         const bool needTakeoffHeight = upwardJump && !s.inWaterExit && in.onGround &&
-                                       in.pos.z < s.start.z - 12.f && range > 12.f &&
-                                       (along > 4.f || along < -12.f);
+                                       in.pos.z < s.start.z - 12.f &&
+                                       ((range > 12.f && (along > 4.f || along < -12.f)) ||
+                                        s.end.z - in.pos.z > 64.f);
         if (needTakeoffHeight && s.totalTimeSec < 1.2f) s.stateTimeSec = 0.f;
         const float trigger = s.inWaterExit ? 48.f : (maxRangeJump ? 12.f : (longJump ? 30.f : (tightUpCrouch ? 12.f : std::max(kPlayerRadius * 1.5f, 24.f))));
         const float minWait = longJump ? .65f : .35f;
@@ -295,11 +296,11 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         const bool highWideUp = span >= 60.f && upwardJump;
         const bool highShortUp = span >= 36.f && s.end.z >= s.start.z + 48.f;
         const bool lipSpeedReady = highWideUp ? fwdVel >= 110.f
-            : (span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || (s.stateTimeSec >= .12f && !highShortUp && (!lowVentEntry || fwdVel >= 10.f))));
+            : (span >= 44.f ? fwdVel >= 60.f : (fwdVel >= 40.f || (s.stateTimeSec >= .12f && !highShortUp && (fwdVel >= 25.f || (span <= 36.f && latOff <= 12.f)) && (!lowVentEntry || fwdVel >= 10.f))));
         const bool lipEdgeUrgent = s.stateTimeSec >= .08f && !badDiverge &&
                                    along <= std::max(4.f, fwdVel * 0.09f) &&
                                    latOff <= (divergingLat ? 16.f : 20.f) && fwdVel >= 75.f &&
-                                   latVel <= (upwardJump ? std::min(150.f, fwdVel) : fwdVel);
+                                   latVel <= (upwardJump ? std::min(150.f, (!divergingLat && along <= 0.f) ? fwdVel * 1.25f : fwdVel) : fwdVel);
         const bool lipUp = !s.inWaterExit && !longJump && !tightUpCrouch &&
                            s.end.z > s.start.z + kStepHeight &&
                            along <= std::max(10.f, fwdVel * 0.11f) && range <= 24.f &&
@@ -317,7 +318,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             ? (fwdVel >= (span >= 44.f ? 60.f : 40.f) && latVel <= std::max(60.f, .75f * fwdVel))
             : (fwdVel >= 0.f && latVel <= std::max(80.f, 1.5f * fwdVel));
         const bool minWaitReady = s.stateTimeSec >= minWait && !divergingLat && minWaitSpeedOk;
-        const bool ventWaitDuck = lowVentEntry && s.totalTimeSec < .42f;
+        const bool ventWaitDuck = lowVentEntry && s.totalTimeSec < .55f;
         if (timeoutJump || (!stepDrop && !needTakeoffHeight && !ventWaitDuck && (edgeCross || tightReady || lipUp || lipFlat || wallBlockedUp || (!tightUpCrouch && range <= trigger &&
             (waterExitReady || (fwdVel >= (longJump ? .9f : .7f) * s.requiredSpeed && alignedTakeoff) || minWaitReady))))) {
             enter(ArmJump);
@@ -357,15 +358,17 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
         if (in.inWater && !s.inWaterExit && in.curPoly == s.endPoly && s.end.z <= in.pos.z + 16.f) return finish(true);
         const float pastEnd = dot(xy(in.pos - s.end), dir);
         const bool overUpwardLedge = s.end.z > s.start.z + 4.f && !s.inWaterExit && !in.inWater &&
-            in.curPoly == s.endPoly && (pastEnd > 8.f || (pastEnd >= 0.f && dot(xy(in.vel), dir) <= 20.f));
+            in.curPoly == s.endPoly && pastEnd >= 0.f;
         if (overUpwardLedge) {
             const Vec3 v2 = xy(in.vel);
             const float vAlong = dot(v2, dir);
             const Vec3 vLat = v2 - dir * vAlong;
             const float brakeGain = in.vel.z < 0.f ? 0.35f : 0.12f;
-            if (vAlong > 20.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(30.f, (vAlong - 15.f) * brakeGain)));
+            const float brakeCap = (in.vel.z < 0.f && vAlong > 140.f) ? in.maxSpeed : 30.f;
+            if (pastEnd > 8.f && vAlong > 20.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, std::min(brakeCap, (vAlong - 15.f) * brakeGain)));
+            else if (pastEnd > 16.f && in.vel.z < 0.f && vAlong > 10.f) out.wishVelocity = norm(v2) * (-std::min(in.maxSpeed, vAlong * brakeGain));
             else if (pastEnd <= 8.f && vAlong < -5.f) out.wishVelocity = dir * in.maxSpeed;
-            else if (lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
+            else if (pastEnd > 8.f && lenSq(vLat) > 1225.f) out.wishVelocity = norm(vLat) * (-std::min(in.maxSpeed, std::min(25.f, (len2D(vLat) - 25.f) * 0.12f)));
             else out.wishVelocity = {};
         } else if (s.inWaterExit || in.inWater ||
                    (s.end.z > s.start.z + 4.f && in.pos.z < s.end.z + 96.f && dot(xy(s.end - in.pos), dir) > 0.f)) {
@@ -391,7 +394,7 @@ constexpr TraversalStepOutput StepTraversalFsm(TraversalState& s, const Traversa
             out.wishVelocity = {};
         }
         out.crouch = s.needsCrouch
-                     || (s.end.z >= s.start.z + 32.f && in.pos.z < s.end.z + (in.vel.z <= 0.f ? 24.f : 8.f))
+                     || (s.end.z > s.start.z + kStepHeight && in.pos.z < s.end.z + (in.vel.z <= 0.f ? 24.f : 8.f))
                      || (s.inWaterExit && in.pos.z >= s.end.z - kStepHeight)
                      || (longJump && !in.onGround && in.vel.z < 120.f);
         out.jump = s.inWaterExit && in.pos.z < s.end.z + 8.f;
