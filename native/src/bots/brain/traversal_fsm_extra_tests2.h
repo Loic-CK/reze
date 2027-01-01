@@ -523,3 +523,152 @@ constexpr bool OffCenterDivergingHighShortJumpWaitsAboveThirtyFiveLatVel() {
     return convOut.active && convOut.jump && sConv.phase == TraversalPhase::ArmJump;
 }
 static_assert(OffCenterDivergingHighShortJumpWaitsAboveThirtyFiveLatVel());
+
+constexpr bool LadderTopExitSucceedsEvenWhenTotalTimeExceededAfterHatchDelay() {
+    constexpr OffMeshLink ladder{.start={984.f,-3232.5f,945.f}, .end={1002.f,-3232.5f,1263.5f}, .startPoly=1, .endPoly=2,
+                                 .takeoffSpeed=200, .type=uint8_t(OffMeshType::Ladder), .bidirectional=1};
+    const auto link = OrientLink(ladder, 647, 1, 2);
+    TraversalState sTop, sMid;
+    StartTraversal(sTop, link, false);
+    sTop.phase = TraversalPhase::LadderClimb;
+    sTop.totalTimeSec = 10.f;
+    const auto topOut = StepTraversalFsm(sTop, {.pos={985.5f,-3233.f,1267.1f}, .vel={30.f,0.f,252.f}, .curPoly=200,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1, .onLadder=false});
+    if (!topOut.succeeded || topOut.failed || topOut.active) return false;
+
+    StartTraversal(sMid, link, false);
+    sMid.phase = TraversalPhase::LadderClimb;
+    sMid.totalTimeSec = 10.f;
+    const auto midOut = StepTraversalFsm(sMid, {.pos={985.f,-3233.f,1190.f}, .vel={0.f,0.f,0.f}, .curPoly=200,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2, .onLadder=false});
+    return midOut.failed && !midOut.succeeded;
+}
+static_assert(LadderTopExitSucceedsEvenWhenTotalTimeExceededAfterHatchDelay());
+
+constexpr bool AirborneRisingUpwardApproachEntersAirControlBeforeTwelveUnits() {
+    constexpr OffMeshLink jump{.start={2840.f,-2376.f,-608.f}, .end={2840.f,-2304.f,-576.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 648, 1, 2);
+    TraversalState sRise, sFall;
+    StartTraversal(sRise, link, false);
+    sRise.phase = TraversalPhase::BuildSpeed;
+    const auto riseOut = StepTraversalFsm(sRise, {.pos={2804.2f,-2409.5f,-598.9f}, .vel={128.f,58.f,223.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!riseOut.active || sRise.phase != TraversalPhase::AirControl) return false;
+
+    StartTraversal(sFall, link, false);
+    sFall.phase = TraversalPhase::BuildSpeed;
+    const auto fallOut = StepTraversalFsm(sFall, {.pos={2804.2f,-2409.5f,-598.9f}, .vel={128.f,58.f,-20.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fallOut.active && sFall.phase == TraversalPhase::BuildSpeed;
+}
+static_assert(AirborneRisingUpwardApproachEntersAirControlBeforeTwelveUnits());
+
+constexpr bool HighArcUpwardAirControlKeepsOrthogonalAirStrafeAboveTwentyFourUnits() {
+    constexpr OffMeshLink jump{.start={2840.f,-2376.f,-608.f}, .end={2840.f,-2304.f,-576.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 649, 1, 2);
+    TraversalState sMid, sHigh;
+    StartTraversal(sMid, link, false);
+    sMid.phase = TraversalPhase::AirControl;
+    const auto midOut = StepTraversalFsm(sMid, {.pos={2861.5f,-2383.6f,-547.3f}, .vel={128.f,58.f,8.f}, .curPoly=1,
+                                                .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!midOut.active || !(midOut.wishVelocity.x < -50.f && midOut.wishVelocity.y > 100.f)) return false;
+
+    StartTraversal(sHigh, link, false);
+    sHigh.phase = TraversalPhase::AirControl;
+    const auto highOut = StepTraversalFsm(sHigh, {.pos={2840.f,-2340.f,-470.f}, .vel={128.f,58.f,8.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return highOut.active && highOut.wishVelocity.x == 0.f && highOut.wishVelocity.y == 0.f;
+}
+static_assert(HighArcUpwardAirControlKeepsOrthogonalAirStrafeAboveTwentyFourUnits());
+
+constexpr bool LowVentCrouchOnlyEntryHoldsCrouchAndWaitsForFullDuckBeforeJumping() {
+    constexpr OffMeshLink vent{.start={311.f,1185.f,1388.f}, .end={311.f,1161.f,1418.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto ventLink = OrientLink(vent, 650, 1, 2);
+    ventLink.crouchEnd = true;
+
+    TraversalState sWait, sReady;
+    StartTraversal(sWait, ventLink, false);
+    sWait.phase = TraversalPhase::BuildSpeed;
+    sWait.totalTimeSec = 0.28f;
+    sWait.stateTimeSec = 0.28f;
+    const auto waitOut = StepTraversalFsm(sWait, {.pos={310.4f,1194.8f,1388.f}, .vel={13.f,-93.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!waitOut.active || waitOut.jump || !waitOut.crouch || sWait.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sReady, ventLink, false);
+    sReady.phase = TraversalPhase::BuildSpeed;
+    sReady.totalTimeSec = 0.45f;
+    sReady.stateTimeSec = 0.45f;
+    const auto readyOut = StepTraversalFsm(sReady, {.pos={310.4f,1194.8f,1388.f}, .vel={13.f,-93.f,0.f}, .curPoly=1,
+                                                    .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!readyOut.active || !readyOut.jump || !readyOut.crouch || sReady.phase != TraversalPhase::ArmJump) return false;
+
+    constexpr OffMeshLink highStep{.start={311.f,1185.f,1388.f}, .end={311.f,1161.f,1436.f}, .startPoly=1, .endPoly=2,
+                                   .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto highLink = OrientLink(highStep, 650, 1, 2);
+    highLink.crouchEnd = true;
+
+    TraversalState sHigh;
+    StartTraversal(sHigh, highLink, false);
+    sHigh.phase = TraversalPhase::BuildSpeed;
+    sHigh.totalTimeSec = 0.28f;
+    sHigh.stateTimeSec = 0.28f;
+    const auto highOut = StepTraversalFsm(sHigh, {.pos={310.4f,1194.8f,1388.f}, .vel={13.f,-93.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return highOut.active && highOut.jump && sHigh.phase == TraversalPhase::ArmJump;
+}
+static_assert(LowVentCrouchOnlyEntryHoldsCrouchAndWaitsForFullDuckBeforeJumping());
+
+constexpr bool LipSpeedReadyDoesNotLaunchMovingBackwardOnShortUpwardVent() {
+    constexpr OffMeshLink vent{.start={311.f,1185.f,1388.f}, .end={311.f,1161.f,1418.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::CrouchJump), .bidirectional=0};
+    auto ventLink = OrientLink(vent, 651, 1, 2);
+    ventLink.crouchEnd = true;
+
+    TraversalState sBack, sFwd;
+    StartTraversal(sBack, ventLink, false);
+    sBack.phase = TraversalPhase::BuildSpeed;
+    sBack.totalTimeSec = 0.45f;
+    sBack.stateTimeSec = 0.45f;
+    const auto backOut = StepTraversalFsm(sBack, {.pos={332.8f,1175.5f,1388.f}, .vel={-63.f,10.f,0.f}, .curPoly=1,
+                                                  .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!backOut.active || backOut.jump || sBack.phase != TraversalPhase::BuildSpeed) return false;
+
+    StartTraversal(sFwd, ventLink, false);
+    sFwd.phase = TraversalPhase::BuildSpeed;
+    sFwd.totalTimeSec = 0.45f;
+    sFwd.stateTimeSec = 0.45f;
+    const auto fwdOut = StepTraversalFsm(sFwd, {.pos={332.8f,1175.5f,1388.f}, .vel={-20.f,-25.f,0.f}, .curPoly=1,
+                                                .onGround=true, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    return fwdOut.active && fwdOut.jump && sFwd.phase == TraversalPhase::ArmJump;
+}
+static_assert(LipSpeedReadyDoesNotLaunchMovingBackwardOnShortUpwardVent());
+
+constexpr bool DescendingHighUpwardJumpHoldsCrouchTuckWithoutEighteenUnitOscillation() {
+    constexpr OffMeshLink jump{.start={-1.f,281.f,37.f}, .end={63.f,281.f,81.f}, .startPoly=1, .endPoly=2,
+                               .takeoffSpeed=250, .type=uint8_t(OffMeshType::Jump), .bidirectional=0};
+    const auto link = OrientLink(jump, 652, 1, 2);
+
+    TraversalState sDesc, sRise, sHigh;
+    StartTraversal(sDesc, link, false);
+    sDesc.phase = TraversalPhase::AirControl;
+    const auto descOut = StepTraversalFsm(sDesc, {.pos={32.6f,288.5f,98.f}, .vel={102.f,-33.f,-16.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=1});
+    if (!descOut.active || !descOut.crouch) return false;
+
+    StartTraversal(sRise, link, false);
+    sRise.phase = TraversalPhase::AirControl;
+    const auto riseOut = StepTraversalFsm(sRise, {.pos={32.6f,288.5f,98.f}, .vel={102.f,-33.f,100.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=2});
+    if (!riseOut.active || riseOut.crouch) return false;
+
+    StartTraversal(sHigh, link, false);
+    sHigh.phase = TraversalPhase::AirControl;
+    const auto highOut = StepTraversalFsm(sHigh, {.pos={32.6f,288.5f,108.f}, .vel={102.f,-33.f,-16.f}, .curPoly=1,
+                                                  .onGround=false, .inWater=false, .maxSpeed=250.f, .dt=.01f, .nextSeq=3});
+    return highOut.active && !highOut.crouch;
+}
+static_assert(DescendingHighUpwardJumpHoldsCrouchTuckWithoutEighteenUnitOscillation());

@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fixed ladder top completion-before-timeout (`ladderReachedTop`), rising
+  upward airborne `BuildSpeed` shortcut, high-arc `+96u` upward `AirControl`
+  air-strafe, `lowVentEntry` (`crouchEnd`) early-crouch full-duck wait with a
+  `fwdVel >= 10.f` backward-launch guard, and descending crouch-tuck
+  hysteresis (`+24u` when `vel.z <= 0`) in `traversal_fsm.h` with 6 paired
+  `constexpr` regression tests (`647`–`652`) in `traversal_fsm_extra_tests2.h`
+  (`JP_S1 PASS/CLEAN` [`tort=1.17`, `stall=0`, `lk=0`, `off_f=0`], `TOTAL`
+  `off_f=70` all-time low, `off_gnd=40` [-32% vs R76, -46% vs R73], `lk=8`,
+  `so_to=0`, `PC_20`/`PC_55` `lk=0`, `PK_20` `lk=1`, `lk#991`/`lk#811`/`lk#0`
+  all `0`).
 - Widened `lipFlat` diagonal-beam approach range (`24.f -> 32.f`) and tightened
   `badDiverge`'s narrow upward threshold when already off-center
   (`latOff > 10.f ? 35.f : 60.f`) in `traversal_fsm.h`, with paired
