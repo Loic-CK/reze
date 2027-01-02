@@ -466,6 +466,8 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
             f"GET /rpg?%252574={secret} HTTP/1.1",
             f"GET /rpg?%252574oken={secret}&view=tree HTTP/1.1",
             f"GET /rpg?a=1;%74={secret} HTTP/1.1",
+            f"GET /rpg?a=1;?t={secret} HTTP/1.1",
+            f"GET http://[bad/rpg?a?t={secret} HTTP/1.1",
             f"GET http://[bad/rpg?t={secret} HTTP/1.1",
         )
         for line in cases:
@@ -479,6 +481,23 @@ class FastDLAccessAndSecurityTest(unittest.TestCase):
         )
         self.assertFalse(hasattr(fastdl_security, "_REDACT_TOKEN_RE"))
         self.assertFalse(hasattr(fastdl, "_REDACT_TOKEN_RE"))
+
+    def test_redact_request_line_avoids_polynomial_redos(self):
+        padding = "?" * 20000
+        for line, expect_exact in (
+            (f"GET http://[bad/rpg?&{padding} HTTP/1.1", True),
+            (f"GET /rpg?;&{padding} HTTP/1.1", True),
+            (f"GET /rpg?&{padding} HTTP/1.1", False),
+        ):
+            with self.subTest(prefix=line[:28]):
+                start = time.monotonic()
+                redacted = fastdl_security.redact_request_line(line)
+                elapsed = time.monotonic() - start
+                if expect_exact:
+                    self.assertEqual(redacted, line)
+                else:
+                    self.assertNotIn("REDACTED", redacted)
+                self.assertLess(elapsed, 0.5, f"redact_request_line took {elapsed:.3f}s")
 
     def test_load_valid_session_rejects_symlink_and_oversized(self):
         real = os.path.join(self.tmp.name, "real_sess.json")

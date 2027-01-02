@@ -28,7 +28,7 @@ TOKEN_RE = re.compile(r"^[0-9a-f]{24,64}$")
 
 # Session tokens carried in query strings must never land in access logs.
 _SENSITIVE_QUERY_KEYS = frozenset({"t", "token"})
-_REDACT_FALLBACK_RE = re.compile(r"([?&;][^=&;\s#]+=)[^&\s#;]+")
+_REDACT_FALLBACK_RE = re.compile(r"([?&;][^?=&;\s#]+=)[^&\s#;]+")
 
 
 def _is_sensitive_query_key(key: str) -> bool:
