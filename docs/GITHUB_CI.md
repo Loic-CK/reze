@@ -35,7 +35,7 @@ Helper scripts in `scripts/ci/`:
 ## 2. Native GitHub Security & Governance
 
 - **CodeQL Default Setup:** Scans `actions`, `c-cpp`, `javascript-typescript`, and `python` directly into the **Security → Code scanning** tab (replacing SonarQube Cloud).
-- **Secret Scanning & Push Protection:** Native GitHub Secret Scanning with Push Protection, non-provider patterns, and validity checks blocks leaked credentials before push without burning CI runner minutes. Local `.githooks/pre-commit` keeps optional Gitleaks scanning for pre-push defense-in-depth.
+- **Secret Scanning & Push Protection:** Native GitHub Secret Scanning with Push Protection blocks leaked credentials before push without burning CI runner minutes. Local `.githooks/pre-commit` keeps optional Gitleaks scanning for pre-push defense-in-depth.
 - **Dependency Review & Dependabot:** `ci.yml` runs `actions/dependency-review-action` on PRs (`fail-on-severity: high`), paired with monthly grouped Dependabot PRs in [`.github/dependabot.yml`](../.github/dependabot.yml).
 - **Trivy SARIF Upload:** `release.yml` scans the built server image fail-closed on fixable `CRITICAL`/`HIGH` CVEs and uploads SARIF results to **Security → Code scanning**.
 - **Repository Rulesets:**
