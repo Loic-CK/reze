@@ -270,7 +270,9 @@ class DockerTest(unittest.TestCase):
         self.assertIn('--filter="protect /custom/**"', entrypoint)
         self.assertIn('${IMAGE}:${CHANNEL_TAG}', ci)
         self.assertIn('CHANNEL_TAG="latest"', ci)
-        self.assertIn("Build, boot-smoke, scan, SBOM & export server image", ci)
+        self.assertIn("Build and boot-smoke server image", ci)
+        self.assertIn("Scan server image with Trivy", ci)
+        self.assertIn("Generate SBOM and export server image", ci)
         # Stable install-stack/install-assets layer must precede volatile reze-native.tar.gz
         self.assertLess(
             dockerfile.index("install-assets"),
@@ -352,10 +354,6 @@ class DockerTest(unittest.TestCase):
             copy_sources = self._extract_build_context_copy_sources(df_text)
             self.assertTrue(copy_sources, df_name)
             for src in copy_sources:
-                self.assertFalse(
-                    src.startswith("/opt/sonar-scanner"),
-                    f"{df_name} multi-stage COPY source leaked into context check: {src}",
-                )
                 rel = src.rstrip("/")
                 self.assertFalse(is_ignored(rel), f"{df_name} COPY source ignored: {src}")
                 disk_path = ROOT / rel

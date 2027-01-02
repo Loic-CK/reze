@@ -209,16 +209,16 @@ class TestReleasePipelinePublish(unittest.TestCase):
                 if run_cmd:
                     subprocess.run(["bash", "-n"], input=run_cmd, text=True, check=True)
 
-        # 1. verify-and-build: read-only, runs all gates/builds/scans/SBOM/exports, never pushes/releases.
+        # 1. verify-and-build: read-only + security-events: write for SARIF, never pushes/releases.
         build_job = jobs["verify-and-build"]
-        self.assertEqual(build_job["permissions"], {"contents": "read"})
+        self.assertEqual(build_job["permissions"], {"contents": "read", "security-events": "write"})
         self.assertNotIn("needs", build_job)
         self.assertEqual(
             build_job["outputs"],
             {
                 "channel_tag": "${{ steps.gates.outputs.channel_tag }}",
-                "image_sha256": "${{ steps.build_image.outputs.image_sha256 }}",
-                "release_bundle_sha256": "${{ steps.build_image.outputs.release_bundle_sha256 }}",
+                "image_sha256": "${{ steps.export_artifacts.outputs.image_sha256 }}",
+                "release_bundle_sha256": "${{ steps.export_artifacts.outputs.release_bundle_sha256 }}",
             },
         )
         build_steps = build_job["steps"]
@@ -231,29 +231,33 @@ class TestReleasePipelinePublish(unittest.TestCase):
         )
         self.assertLess(
             build_names.index("Run tarball smoke test and native ABI contract"),
-            build_names.index("Build, boot-smoke, scan, SBOM & export server image"),
+            build_names.index("Build and boot-smoke server image"),
         )
         self.assertLess(
-            build_names.index("Build, boot-smoke, scan, SBOM & export server image"),
+            build_names.index("Build and boot-smoke server image"),
+            build_names.index("Scan server image with Trivy"),
+        )
+        self.assertLess(
+            build_names.index("Scan server image with Trivy"),
+            build_names.index("Upload Trivy SARIF to GitHub Security"),
+        )
+        self.assertLess(
+            build_names.index("Scan server image with Trivy"),
+            build_names.index("Generate SBOM and export server image"),
+        )
+        self.assertLess(
+            build_names.index("Generate SBOM and export server image"),
             build_names.index("Upload verified server image archive"),
         )
         self.assertLess(
-            build_names.index("Build, boot-smoke, scan, SBOM & export server image"),
+            build_names.index("Generate SBOM and export server image"),
             build_names.index("Upload verified release bundle"),
         )
 
         build_image = next(
-            s["run"] for s in build_steps if s["name"] == "Build, boot-smoke, scan, SBOM & export server image"
+            s["run"] for s in build_steps if s["name"] == "Build and boot-smoke server image"
         )
-        build_idx = build_image.index("docker build")
-        smoke_idx = build_image.index("--entrypoint /bin/sh")
-        trivy_idx = build_image.index("ghcr.io/aquasecurity/trivy:")
-        syft_idx = build_image.index("ghcr.io/anchore/syft:")
-        save_idx = build_image.index("docker save")
-        self.assertLess(build_idx, smoke_idx)
-        self.assertLess(smoke_idx, trivy_idx)
-        self.assertLess(trivy_idx, syft_idx)
-        self.assertLess(syft_idx, save_idx)
+        self.assertLess(build_image.index("docker build"), build_image.index("--entrypoint /bin/sh"))
         for token in (
             'docker manifest inspect "${IMAGE}:${TAG_NAME}"',
             "--cap-drop ALL",
@@ -267,24 +271,53 @@ class TestReleasePipelinePublish(unittest.TestCase):
             "/opt/reze-seed/hlds/cstrike/addons/reze/scripts",
             "/opt/reze-seed/hlds/cstrike/addons/reze/configs",
             "test ! -e /opt/reze-seed/hlds/cstrike/server.cfg",
+        ):
+            self.assertIn(token, build_image)
+
+        build_native_cmd = next(
+            s["with"]["command"]
+            for s in build_steps
+            if s["name"] == "Build native i386 binaries" or s["name"] == "Build native i386 release tarball"
+        )
+        self.assertIn('chown -R "$(stat -c \'%u:%g\' .)" build/release', build_native_cmd)
+
+        trivy_scan = next(s["run"] for s in build_steps if s["name"] == "Scan server image with Trivy")
+        for token in (
             "/var/run/docker.sock:/var/run/docker.sock",
+            "${RUNNER_TEMP}/trivy-out:/trivy-out",
             "--no-progress",
             "--ignore-unfixed",
             "--severity CRITICAL,HIGH",
+            "--format sarif",
+            "--output /trivy-out/trivy-server.sarif",
             "--exit-code 1",
+        ):
+            self.assertIn(token, trivy_scan)
+        self.assertRegex(
+            trivy_scan,
+            r"ghcr\.io/aquasecurity/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
+        )
+        trivy_check = next(s for s in build_steps if s["name"] == "Check Trivy SARIF report presence")
+        self.assertIn("!cancelled()", trivy_check["if"])
+        sarif_upload = next(s for s in build_steps if s["name"] == "Upload Trivy SARIF to GitHub Security")
+        self.assertIn("!cancelled()", sarif_upload["if"])
+        self.assertTrue(sarif_upload["uses"].startswith("github/codeql-action/upload-sarif@"))
+        self.assertEqual(sarif_upload["with"]["sarif_file"], "${{ runner.temp }}/trivy-out/trivy-server.sarif")
+
+        export_step = next(
+            s["run"] for s in build_steps if s["name"] == "Generate SBOM and export server image"
+        )
+        self.assertLess(export_step.index("ghcr.io/anchore/syft:"), export_step.index("docker save"))
+        for token in (
             "-o cyclonedx-json",
             "build/release/reze-server-${TAG_NAME}.cdx.json",
             "build/release/reze-server-${TAG_NAME}.cdx.json.sha256",
             "build/docker/reze-server-image.tar",
             "sha256sum reze-server-image.tar > reze-server-image.tar.sha256",
         ):
-            self.assertIn(token, build_image)
+            self.assertIn(token, export_step)
         self.assertRegex(
-            build_image,
-            r"ghcr\.io/aquasecurity/trivy:[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
-        )
-        self.assertRegex(
-            build_image,
+            export_step,
             r"ghcr\.io/anchore/syft:v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}",
         )
         build_job_raw = yaml.safe_dump(build_job)
@@ -313,14 +346,25 @@ class TestReleasePipelinePublish(unittest.TestCase):
             },
         )
 
-        # 2. publish-image: depends on verify-and-build, packages: write only, verifies SHA-256 directly before load & push.
+        # 2. publish-image: depends on verify-and-build, scoped to release environment, attests GHCR digest.
         img_job = jobs["publish-image"]
         self.assertEqual(img_job["needs"], ["verify-and-build"])
-        self.assertEqual(img_job["permissions"], {"packages": "write"})
+        self.assertEqual(img_job["environment"], "release")
+        self.assertEqual(
+            img_job["permissions"],
+            {
+                "contents": "read",
+                "packages": "write",
+                "id-token": "write",
+                "attestations": "write",
+            },
+        )
+        self.assertEqual(img_job["outputs"]["image_digest"], "${{ steps.push.outputs.digest }}")
         img_steps = img_job["steps"]
         img_uses = [s.get("uses", "") for s in img_steps]
         self.assertTrue(any(u.startswith("actions/download-artifact@") for u in img_uses))
         self.assertTrue(any(u.startswith("docker/login-action@") for u in img_uses))
+        self.assertTrue(any(u.startswith("actions/attest-build-provenance@") for u in img_uses))
         img_dl = next(s for s in img_steps if (s.get("uses") or "").startswith("actions/download-artifact@"))
         self.assertEqual(img_dl["with"]["name"], img_upload["with"]["name"])
         load_step_obj = next(s for s in img_steps if "docker load" in s.get("run", ""))
@@ -346,11 +390,32 @@ class TestReleasePipelinePublish(unittest.TestCase):
         self.assertIn('docker push "${IMAGE}:${CHANNEL_TAG}"', push_step)
         self.assertNotIn("docker build", yaml.safe_dump(img_job))
 
-        # 3. publish-release: depends on verify-and-build & publish-image, contents: write only.
+        # 3. publish-release: depends on verify-and-build & publish-image, scoped to release environment, attests artifacts & SBOM.
         rel_job = jobs["publish-release"]
         self.assertEqual(rel_job["needs"], ["verify-and-build", "publish-image"])
-        self.assertEqual(rel_job["permissions"], {"contents": "write"})
+        self.assertEqual(rel_job["environment"], "release")
+        self.assertEqual(
+            rel_job["permissions"],
+            {
+                "contents": "write",
+                "id-token": "write",
+                "attestations": "write",
+            },
+        )
         rel_steps = rel_job["steps"]
+        rel_names = [s["name"] for s in rel_steps]
+        rel_uses = [s.get("uses", "") for s in rel_steps]
+        self.assertTrue(any(u.startswith("actions/attest-build-provenance@") for u in rel_uses))
+        sbom_step = next(s for s in rel_steps if (s.get("uses") or "").startswith("actions/attest-sbom@"))
+        self.assertIs(sbom_step["with"]["push-to-registry"], True)
+        self.assertLess(
+            rel_names.index("Attest native release artifacts"),
+            rel_names.index("Publish GitHub Release with verified assets and SBOM"),
+        )
+        self.assertLess(
+            rel_names.index("Attest server image CycloneDX SBOM"),
+            rel_names.index("Publish GitHub Release with verified assets and SBOM"),
+        )
         checkout_step = next(s for s in rel_steps if (s.get("uses") or "").startswith("actions/checkout@"))
         self.assertIs(checkout_step["with"]["persist-credentials"], False)
         sparse = {line.strip() for line in checkout_step["with"]["sparse-checkout"].splitlines() if line.strip()}

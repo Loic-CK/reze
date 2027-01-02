@@ -42,6 +42,9 @@ class TestGitHubCiConfig(unittest.TestCase):
             "cloudbuild.sonar.yaml",
             "cloudbuild.website-sync.yaml",
             ".github/workflows/mirror-release.yml",
+            ".github/workflows/sonar.yml",
+            "sonar-project.properties",
+            "docs/SONARQUBE.md",
             "scripts/ci/release-gitlab.sh",
             "scripts/ci/gcs_cache.py",
             "scripts/gcp-ci-setup.sh",
@@ -64,10 +67,24 @@ class TestGitHubCiConfig(unittest.TestCase):
         _assert_all_actions_pinned(self, data, "ci.yml")
         raw = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("secrets.", raw)
+        self.assertNotIn("secret-scan", data["jobs"])
+        self.assertNotIn("ghcr.io/gitleaks/gitleaks:", raw)
+        self.assertNotIn("needs", data["jobs"]["hygiene-and-tests"])
+        native_job = data["jobs"]["build-and-verify-native"]
+        self.assertEqual(native_job["needs"], ["check-changes"])
+        self.assertIn("skip_native", native_job["if"])
+        dep_job = data["jobs"]["dependency-review"]
+        self.assertEqual(dep_job["if"], "github.event_name == 'pull_request'")
+        self.assertTrue(
+            any(
+                (s.get("uses") or "").startswith("actions/dependency-review-action@")
+                for s in dep_job["steps"]
+            )
+        )
         self.assertIn("scripts/ci/ensure-ci-image.sh", raw)
+        self.assertIn("./.github/actions/run-in-ci-image", raw)
         self.assertNotIn("ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:", raw)
         self.assertNotIn("ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:", raw)
-        self.assertIn("ghcr.io/gitleaks/gitleaks:", raw)
         self.assertIn("check-release-line.sh", raw)
         self.assertIn("should-skip-branch-build.sh", raw)
         self.assertIn("gitops-check.sh --skip-build", raw)
@@ -75,12 +92,30 @@ class TestGitHubCiConfig(unittest.TestCase):
         self.assertIn("REZE_REQUIRE_NATIVE_BINARIES=1", raw)
         self.assertIn("REZE_REQUIRE_SDK_TESTS=1", raw)
 
-        for wf_name in ("release.yml", "sonar.yml"):
-            wf_raw = (WORKFLOWS / wf_name).read_text(encoding="utf-8")
-            self.assertIn("scripts/ci/ensure-ci-image.sh", wf_raw, wf_name)
-            self.assertNotIn("ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:", wf_raw, wf_name)
-            self.assertNotIn("ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:", wf_raw, wf_name)
+        action_path = ROOT / ".github/actions/run-in-ci-image/action.yml"
+        action_raw = action_path.read_text(encoding="utf-8")
+        action_data = yaml.safe_load(action_raw)
+        self.assertEqual(action_data["runs"]["using"], "composite")
+        self.assertIn("scripts/ci/ensure-ci-image.sh", action_raw)
+        for step in action_data["runs"]["steps"]:
+            uses = step.get("uses")
+            if uses and not uses.startswith("./"):
+                self.assertRegex(uses, SHA40_RE, f"run-in-ci-image: unpinned action {uses!r}")
+            if step.get("run"):
+                subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)
+        for job in data.get("jobs", {}).values():
+            for step in job.get("steps", []):
+                if step.get("run"):
+                    subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)
+                cmd = (step.get("with") or {}).get("command")
+                if cmd:
+                    subprocess.run(["bash", "-n"], input=cmd, text=True, check=True)
+
         release_raw = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/ci/ensure-ci-image.sh", release_raw)
+        self.assertIn("./.github/actions/run-in-ci-image", release_raw)
+        self.assertNotIn("ghcr.io/loic-ck/reze/ci-lint:trixie@sha256:", release_raw)
+        self.assertNotIn("ghcr.io/loic-ck/reze/ci-native:bullseye@sha256:", release_raw)
         self.assertIn("scripts/ci/run_tests_parallel.py", release_raw)
 
     def test_ci_builder_and_website_sync_workflows_are_pinned(self):
@@ -91,10 +126,17 @@ class TestGitHubCiConfig(unittest.TestCase):
 
         ws = yaml.safe_load((WORKFLOWS / "website-sync.yml").read_text(encoding="utf-8"))
         self.assertEqual(ws["permissions"], {"contents": "read"})
+        self.assertEqual(ws["jobs"]["trigger-website-build"]["environment"], "website-sync")
         _assert_all_actions_pinned(self, ws, "website-sync.yml")
         ws_raw = (WORKFLOWS / "website-sync.yml").read_text(encoding="utf-8")
         self.assertIn("CF_WEBSITE_DEPLOY_HOOK", ws_raw)
         self.assertIn("scripts/ci/trigger-website-sync.sh", ws_raw)
+
+        nightly = yaml.safe_load((WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8"))
+        _assert_all_actions_pinned(self, nightly, "nightly-e2e.yml")
+        nightly_raw = (WORKFLOWS / "nightly-e2e.yml").read_text(encoding="utf-8")
+        self.assertIn("GITHUB_STEP_SUMMARY", nightly_raw)
+        self.assertIn("build/nightly/stress.md", nightly_raw)
 
     def test_ci_builder_dockerfile_preserves_glibc_231_and_prebakes_sdk(self):
         text = (ROOT / "scripts/docker/ci-builder.Dockerfile").read_text(encoding="utf-8")
@@ -102,6 +144,12 @@ class TestGitHubCiConfig(unittest.TestCase):
         self.assertIn("FROM node:24-trixie-slim@", text)
         self.assertIn("REZE_PREBAKED_SDK_DIR=/opt/reze-sdk", text)
         self.assertIn(".fetch-sdk.sha256", text)
+        self.assertNotIn("sonar-scanner", text)
+        self.assertNotIn("default-jre-headless", text)
+
+    def test_build_native_exports_compile_commands(self):
+        text = (ROOT / "scripts/build-native.sh").read_text(encoding="utf-8")
+        self.assertIn("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", text)
 
     def test_build_and_package_hashes_fetch_sdk_and_paths_helper(self):
         text = (ROOT / "scripts/ci/build-and-package.sh").read_text(encoding="utf-8")

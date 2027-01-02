@@ -7,8 +7,6 @@
 #   - ci-lint   (node:24-trixie-slim): gitops-check, Python/Node/C++ unit tests, package smoke
 #   - ci-native (debian:bullseye-slim):  glibc 2.31 32-bit i386 C++20 native builds + pre-fetched SDKs
 
-FROM sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84 AS scanner
-
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS ci-lint
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -19,7 +17,6 @@ RUN apt-get update -qq \
         binutils \
         ca-certificates \
         curl \
-        default-jre-headless \
         g++-multilib \
         git \
         python3 \
@@ -27,11 +24,6 @@ RUN apt-get update -qq \
         python3-yaml \
         shellcheck \
     && rm -rf /var/lib/apt/lists/*
-
-COPY --from=scanner /opt/sonar-scanner/bin/ /opt/sonar-scanner/bin/
-COPY --from=scanner /opt/sonar-scanner/conf/ /opt/sonar-scanner/conf/
-COPY --from=scanner /opt/sonar-scanner/lib/ /opt/sonar-scanner/lib/
-RUN /opt/sonar-scanner/bin/sonar-scanner --version
 
 FROM debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd AS ci-native
 

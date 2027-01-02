@@ -24,6 +24,7 @@ concurrency:
 jobs:
   trigger-website-build:
     name: Trigger Cloudflare Workers build
+    environment: website-sync
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -195,11 +195,15 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 2b. Validate YAML files (.github/workflows/*, .github/dependabot.yml)
+# 2b. Validate YAML files (.github/workflows/*, .github/actions/*, .github/dependabot.yml)
 # ------------------------------------------------------------------------------
 shopt -s nullglob
 YAML_FILES=()
-for yf in "$ROOT_DIR"/.github/workflows/*.yml "$ROOT_DIR"/.github/workflows/*.yaml; do
+for yf in \
+    "$ROOT_DIR"/.github/workflows/*.yml \
+    "$ROOT_DIR"/.github/workflows/*.yaml \
+    "$ROOT_DIR"/.github/actions/*/action.yml \
+    "$ROOT_DIR"/.github/actions/*/action.yaml; do
     [[ -f "$yf" ]] && YAML_FILES+=("$yf")
 done
 [[ -f "$ROOT_DIR/.github/dependabot.yml" ]] && YAML_FILES+=("$ROOT_DIR/.github/dependabot.yml")
