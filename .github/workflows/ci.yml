@@ -16,28 +16,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  secret-scan:
-    name: Secret scan (gitleaks)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Scan workspace for leaked secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          CONFIG_ARG=()
-          if [[ -f .gitleaks.toml ]]; then
-            CONFIG_ARG=(--config /workspace/.gitleaks.toml)
-          fi
-          docker run --rm \
-            -v "${PWD}:/workspace:ro" \
-            -w /workspace \
-            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir . "${CONFIG_ARG[@]}" --no-banner --redact --exit-code 1
-
   check-changes:
     name: Release line & path check
     runs-on: ubuntu-latest
@@ -72,53 +50,50 @@ jobs:
 
   hygiene-and-tests:
     name: Hygiene & unit tests
-    needs: [check-changes]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Ensure ci-lint image is available
-        shell: bash
-        run: ./scripts/ci/ensure-ci-image.sh ci-lint
-
       - name: Run gitops-check and parallel unit tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            "${CI_LINT_IMAGE}" \
-            bash -euo pipefail -c '
-              git config --global --add safe.directory /workspace
-              ./scripts/gitops-check.sh --skip-build
-              python3 scripts/ci/run_tests_parallel.py
-            '
+        uses: ./.github/actions/run-in-ci-image
+        with:
+          target: ci-lint
+          command: |
+            ./scripts/gitops-check.sh --skip-build
+            python3 scripts/ci/run_tests_parallel.py
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Scan PR dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
 
   build-and-verify-native:
     name: Native i386 build, ABI & smoke
     needs: [check-changes]
+    if: needs.check-changes.outputs.skip_native != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Skip native build on docs/CI-only diff
-        if: needs.check-changes.outputs.skip_native == 'true'
-        shell: bash
-        run: echo "[ci] Native i386 build and smoke skipped on docs/CI-only diff (all Python/JS unit tests run in Hygiene & unit tests)."
-
       - name: Checkout repository
-        if: needs.check-changes.outputs.skip_native != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Ensure CI builder images are available
-        if: needs.check-changes.outputs.skip_native != 'true'
         shell: bash
         run: ./scripts/ci/ensure-ci-image.sh ci-native ci-lint
 
       - name: Restore ccache
-        if: needs.check-changes.outputs.skip_native != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
@@ -128,39 +103,30 @@ jobs:
             ccache-bullseye-
 
       - name: Build native i386 binaries and run SDK host tests
-        if: needs.check-changes.outputs.skip_native != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          SHORT_SHA="${GITHUB_SHA::7}"
-          mkdir -p .ccache
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            -e CCACHE_DIR=/workspace/.ccache \
-            -e CCACHE_MAXSIZE=250M \
-            -e SHORT_SHA="${SHORT_SHA}" \
-            "${CI_NATIVE_IMAGE}" \
-            bash -euo pipefail -c '
-              git config --global --add safe.directory /workspace
-              ./scripts/ci/build-and-package.sh "${SHORT_SHA}"
-              ccache -s || true
-              if [[ ! -d sdk && -d /opt/reze-sdk ]]; then
-                export REZE_SDK_ROOT=/opt/reze-sdk
-              fi
-              REZE_REQUIRE_SDK_TESTS=1 python3 -m unittest tests.test_bot_vehicles.BotVehiclesTest.test_cpp_train_unblock_cabin_nudge_and_semiclip -v
-            '
+        uses: ./.github/actions/run-in-ci-image
+        env:
+          SHORT_SHA: ${{ github.sha }}
+        with:
+          target: ci-native
+          pull: 'false'
+          env-vars: |
+            CCACHE_DIR=/workspace/.ccache
+            CCACHE_MAXSIZE=250M
+            SHORT_SHA
+          command: |
+            mkdir -p .ccache
+            ./scripts/ci/build-and-package.sh "${SHORT_SHA:0:7}"
+            ccache -s || true
+            if [[ ! -d sdk && -d /opt/reze-sdk ]]; then
+              export REZE_SDK_ROOT=/opt/reze-sdk
+            fi
+            REZE_REQUIRE_SDK_TESTS=1 python3 -m unittest tests.test_bot_vehicles.BotVehiclesTest.test_cpp_train_unblock_cabin_nudge_and_semiclip -v
 
       - name: Run native ABI contract and release tarball smoke test
-        if: needs.check-changes.outputs.skip_native != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            "${CI_LINT_IMAGE}" \
-            bash -euo pipefail -c '
-              REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
-              ./scripts/ci/package-smoke.sh
-            '
+        uses: ./.github/actions/run-in-ci-image
+        with:
+          target: ci-lint
+          pull: 'false'
+          command: |
+            REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
+            ./scripts/ci/package-smoke.sh

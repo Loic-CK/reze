@@ -1,0 +1,75 @@
+name: Run command in CI builder image
+description: Pull (if requested) a digest-pinned ReZE CI builder image via scripts/ci/ensure-ci-image.sh and execute a bash script inside it.
+
+inputs:
+  target:
+    description: 'CI builder target (ci-lint or ci-native)'
+    required: true
+  command:
+    description: 'Bash script body to execute inside /workspace'
+    required: true
+  env-vars:
+    description: 'Optional newline-separated KEY or KEY=VALUE environment entries passed to docker run -e'
+    required: false
+    default: ''
+  pull:
+    description: 'Whether to pull/bootstrap the image first via scripts/ci/ensure-ci-image.sh'
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure CI builder image is available
+      if: inputs.pull == 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: ./scripts/ci/ensure-ci-image.sh "${TARGET}"
+
+    - name: Execute command inside CI builder container
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_ENV_VARS: ${{ inputs.env-vars }}
+      run: |
+        set -euo pipefail
+        case "${TARGET}" in
+          ci-lint)   IMAGE="${CI_LINT_IMAGE:-}" ;;
+          ci-native) IMAGE="${CI_NATIVE_IMAGE:-}" ;;
+          *)
+            echo "[run-in-ci-image] ERROR: unsupported target '${TARGET}' (expected ci-lint or ci-native)" >&2
+            exit 2
+            ;;
+        esac
+        if [[ -z "${IMAGE}" ]]; then
+          echo "[run-in-ci-image] ERROR: resolved image for '${TARGET}' is empty (ensure pull=true or call scripts/ci/ensure-ci-image.sh first)" >&2
+          exit 1
+        fi
+
+        DOCKER_ENV_ARGS=()
+        while IFS= read -r entry || [[ -n "${entry}" ]]; do
+          entry="${entry#"${entry%%[![:space:]]*}"}"
+          entry="${entry%"${entry##*[![:space:]]}"}"
+          [[ -z "${entry}" ]] && continue
+          DOCKER_ENV_ARGS+=(-e "${entry}")
+        done <<< "${INPUT_ENV_VARS}"
+
+        # Callers must pass secrets via env-vars (KEY name only), never inline in command.
+        CMD_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/reze-ci-cmd.XXXXXX.sh")"
+        trap 'rm -f "${CMD_FILE}"' EXIT
+        {
+          echo 'set -euo pipefail'
+          echo 'git config --global --add safe.directory /workspace'
+          printf '%s\n' "${INPUT_COMMAND}"
+        } > "${CMD_FILE}"
+        chmod 0644 "${CMD_FILE}"
+
+        docker run --rm \
+          -v "${PWD}:/workspace" \
+          -v "${CMD_FILE}:/tmp/reze-ci-cmd.sh:ro" \
+          -w /workspace \
+          "${DOCKER_ENV_ARGS[@]}" \
+          "${IMAGE}" \
+          bash -euo pipefail /tmp/reze-ci-cmd.sh

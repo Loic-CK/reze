@@ -48,6 +48,15 @@ jobs:
           fi
           ./scripts/run-nightly-e2e.sh "${ARGS[@]}"
 
+      - name: Publish stress summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s build/nightly/stress.md ]]; then
+            cat build/nightly/stress.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Upload JUnit XML and stress artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

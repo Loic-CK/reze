@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Consolidated CI/CD and security 100% onto native GitHub features: retired
+  SonarQube Cloud (`.github/workflows/sonar.yml`, `sonar-project.properties`,
+  `docs/SONARQUBE.md`, `tests/test_sonarqube.py`), removed the JRE and
+  `sonar-scanner` layers from `ci-lint:trixie`, replaced the CI Gitleaks Docker
+  job with native GitHub Secret Scanning/Push Protection, deduplicated container
+  execution into `.github/actions/run-in-ci-image`, decoupled
+  `hygiene-and-tests` to start in parallel with `check-changes`, moved native
+  skip logic to job level, added PR Dependency Review, Trivy SARIF uploads,
+  `release`/`website-sync` Environments, `$GITHUB_STEP_SUMMARY` stress reports,
+  and Sigstore build-provenance/SBOM Artifact Attestations.
 - Split [`.github/workflows/release.yml`](.github/workflows/release.yml) into a
   three-job least-privilege pipeline with workflow-level `contents: read`:
   `verify-and-build` (`contents: read`) runs all tests, native builds, Trivy

@@ -22,10 +22,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      security-events: write
     outputs:
       channel_tag: ${{ steps.gates.outputs.channel_tag }}
-      image_sha256: ${{ steps.build_image.outputs.image_sha256 }}
-      release_bundle_sha256: ${{ steps.build_image.outputs.release_bundle_sha256 }}
+      image_sha256: ${{ steps.export_artifacts.outputs.image_sha256 }}
+      release_bundle_sha256: ${{ steps.export_artifacts.outputs.release_bundle_sha256 }}
     steps:
       - name: Checkout tag with full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,54 +58,40 @@ jobs:
         run: ./scripts/ci/ensure-ci-image.sh ci-lint ci-native
 
       - name: Run full hygiene and unit tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            "${CI_LINT_IMAGE}" \
-            bash -euo pipefail -c '
-              git config --global --add safe.directory /workspace
-              ./scripts/gitops-check.sh --skip-build
-              python3 scripts/ci/run_tests_parallel.py
-            '
+        uses: ./.github/actions/run-in-ci-image
+        with:
+          target: ci-lint
+          pull: 'false'
+          command: |
+            ./scripts/gitops-check.sh --skip-build
+            python3 scripts/ci/run_tests_parallel.py
 
       - name: Build native i386 release tarball
-        shell: bash
+        uses: ./.github/actions/run-in-ci-image
         env:
           TAG_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            -e TAG_NAME="${TAG_NAME}" \
-            "${CI_NATIVE_IMAGE}" \
-            bash -euo pipefail -c '
-              git config --global --add safe.directory /workspace
-              ./scripts/ci/build-and-package.sh "${TAG_NAME}"
-            '
+        with:
+          target: ci-native
+          pull: 'false'
+          env-vars: TAG_NAME
+          command: |
+            ./scripts/ci/build-and-package.sh "${TAG_NAME}"
+            chown -R "$(stat -c '%u:%g' .)" build/release
 
       - name: Run tarball smoke test and native ABI contract
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            -v "${PWD}:/workspace" \
-            -w /workspace \
-            "${CI_LINT_IMAGE}" \
-            bash -euo pipefail -c '
-              ./scripts/ci/package-smoke.sh
-              REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
-            '
+        uses: ./.github/actions/run-in-ci-image
+        with:
+          target: ci-lint
+          pull: 'false'
+          command: |
+            ./scripts/ci/package-smoke.sh
+            REZE_REQUIRE_NATIVE_BINARIES=1 python3 -m unittest tests/test_ez_compat.py -v
 
       - name: Download and verify pinned asset bundle
         shell: bash
         run: ./scripts/ci/release-github.sh fetch-assets
 
-      - name: Build, boot-smoke, scan, SBOM & export server image
-        id: build_image
+      - name: Build and boot-smoke server image
         shell: bash
         env:
           DOCKER_BUILDKIT: '1'
@@ -149,16 +136,59 @@ jobs:
               test ! -e /opt/reze-seed/hlds/cstrike/server.cfg
             '
 
-          # Fail closed on fixable CRITICAL/HIGH vulnerabilities before exporting.
+      - name: Scan server image with Trivy
+        id: trivy
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          IMAGE="${GHCR_IMAGE_PREFIX}/server"
+          mkdir -p "${RUNNER_TEMP}/trivy-out"
+          # Fail closed on fixable CRITICAL/HIGH vulnerabilities while emitting SARIF
+          # in an isolated directory outside build/release/ so Security alerts upload
+          # even on a failed gate.
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "${RUNNER_TEMP}/trivy-out:/trivy-out" \
             "ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36" \
             image \
             --no-progress \
             --ignore-unfixed \
             --severity CRITICAL,HIGH \
+            --format sarif \
+            --output /trivy-out/trivy-server.sarif \
             --exit-code 1 \
             "${IMAGE}:${TAG_NAME}"
+
+      - name: Check Trivy SARIF report presence
+        id: trivy_sarif
+        if: (!cancelled()) && steps.trivy.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s "${RUNNER_TEMP}/trivy-out/trivy-server.sarif" ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: (!cancelled()) && steps.trivy_sarif.outputs.exists == 'true'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-out/trivy-server.sarif
+          category: trivy-server-image
+
+      - name: Generate SBOM and export server image
+        id: export_artifacts
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          CHANNEL_TAG: ${{ steps.gates.outputs.channel_tag }}
+        run: |
+          set -euo pipefail
+          IMAGE="${GHCR_IMAGE_PREFIX}/server"
 
           # Generate a CycloneDX JSON SBOM for the verified image before exporting.
           mkdir -p build/release
@@ -219,10 +249,16 @@ jobs:
   publish-image:
     name: Push verified server image to GHCR
     needs: [verify-and-build]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      contents: read
       packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image_digest: ${{ steps.push.outputs.digest }}
     steps:
       - name: Download verified server image archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -255,6 +291,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push verified server image to GHCR
+        id: push
         shell: bash
         env:
           TAG_NAME: ${{ github.ref_name }}
@@ -268,14 +305,30 @@ jobs:
           fi
           docker push "${IMAGE}:${TAG_NAME}"
           docker push "${IMAGE}:${CHANNEL_TAG}"
+          IMAGE_DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "${IMAGE}:${TAG_NAME}" | cut -d'@' -f2)"
+          if [[ ! "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: invalid pushed image digest: '${IMAGE_DIGEST}'" >&2
+            exit 1
+          fi
+          echo "digest=${IMAGE_DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest server image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.GHCR_IMAGE_PREFIX }}/server
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   publish-release:
     name: Publish GitHub Release with verified assets
     needs: [verify-and-build, publish-image]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout changelog and release publisher script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -323,6 +376,21 @@ jobs:
               exit 1
             fi
           )
+
+      - name: Attest native release artifacts
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            build/release/reze-native-${{ github.ref_name }}.tar.gz
+            build/release/reze_mm_i386.so
+
+      - name: Attest server image CycloneDX SBOM
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.GHCR_IMAGE_PREFIX }}/server
+          subject-digest: ${{ needs.publish-image.outputs.image_digest }}
+          sbom-path: build/release/reze-server-${{ github.ref_name }}.cdx.json
+          push-to-registry: true
 
       - name: Publish GitHub Release with verified assets and SBOM
         shell: bash
